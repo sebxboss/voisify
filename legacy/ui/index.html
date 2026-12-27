@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VOISIFY</title>
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<div id="backdrop" aria-hidden="true"></div>
+
+<header id="bar" data-tauri-drag-region>
+  <button class="brand" id="brand" aria-label="VOISIFY, go to Home"><img src="assets/logo-96.webp" alt="" width="38" height="38"><span>VOISIFY</span></button>
+  <nav id="dock" aria-label="Main"></nav>
+  <div class="tools" data-tauri-drag-region>
+    <button id="gaming" aria-pressed="false" title="Gaming Mode: stop all animation and give the CPU to your game"><svg class="i"><use href="assets/icons.svg#gamepad-2"/></svg><span>Gaming Mode</span></button>
+    <button id="settings" class="icon" aria-label="Settings" title="Settings"><svg class="i"><use href="assets/icons.svg#settings"/></svg></button>
+    <button id="me" class="avatar" aria-label="Your account" hidden></button>
+    <div class="winctl">
+      <button id="win-min" aria-label="Minimize"><svg class="i"><use href="assets/icons.svg#minus"/></svg></button>
+      <button id="win-max" aria-label="Maximize"><svg class="i"><use href="assets/icons.svg#square"/></svg></button>
+      <button id="win-close" aria-label="Close"><svg class="i"><use href="assets/icons.svg#x"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main id="page" tabindex="-1"></main>
+<div id="puck" class="puck" inert></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="palette" aria-label="Search VOISIFY"></dialog>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><clipPath id="shield" clipPathUnits="objectBoundingBox"><path d="M.09 0H.91Q1 0 1 .075V.80Q1 .845 .955 .862L.55 .988Q.5 1.004 .45 .988L.045 .862Q0 .845 0 .80V.075Q0 0 .09 0Z"/></clipPath></svg>
+
+<div id="boot"><img src="assets/logo.webp" alt="VOISIFY" width="168" height="168"><i></i></div>
+</body>
+</html>
