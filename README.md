@@ -3,6 +3,8 @@
 A music player for Windows 10 and 11 that stays out of your game's way. It plays Spotify's music on your account. It is one
 native program written in Rust: no browser engine, no Spotify app, no browser tab.
 
+**[Download the latest version](https://github.com/sebxboss/voisify/releases/latest)**
+
 There is a native app for Android too, built on the same idea: **[docs/ANDROID.md](docs/ANDROID.md)**. The rest of this page is about the PC.
 An iPhone can be the remote control for VOISIFY on the PC: **[docs/IPHONE.md](docs/IPHONE.md)**.
 

@@ -14,7 +14,7 @@ Apple allows apps from outside the App Store only when they are signed with the 
 Apple ID [Apple sets these limits](https://developer.apple.com/support/compare-memberships/): **the app runs for 7 days, then it has to be signed again**, and at most 3 such apps fit on one iPhone.
 With a paid developer membership it lasts longer.
 
-1. Get `VOISIFY-iPhone-<version>.ipa`. It comes out of the *iPhone* workflow on the *Actions* page of the repository.
+1. Get `VOISIFY-iPhone-<version>.ipa` from the [latest release](https://github.com/sebxboss/voisify/releases/latest).
 2. Install AltServer on your PC and AltStore on your iPhone, as in [AltStore's own guide for Windows](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows). It asks for your Apple ID;
    an extra one made just for this keeps your real one out of it.
 3. Open the `.ipa` in AltStore, or hold Shift, click AltServer's tray icon and choose *Sideload .ipa*.
