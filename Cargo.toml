@@ -1,6 +1,6 @@
 [package]
 name = "voisify"
-version = "2.5.0"
+version = "2.6.0"
 description = "Music player for gamers, with your Spotify account"
 edition = "2021"
 

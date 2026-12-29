@@ -1173,6 +1173,20 @@ impl App {
                 line!("Mini window", "A small player that stays on top of other windows. Ctrl M switches back and forth.", h, { if self.button(ui, "trysmall", pos2(end - 82., y + h / 2. - 21.), "Try it", None, true).1 { self.wins.push(Win::Small); } });
                 line!("Big screen", "Only the music, for a second monitor. F11 or a click on the cover.", h, { if self.button(ui, "trybig", pos2(end - 82., y + h / 2. - 21.), "Try it", None, true).1 { self.big_screen(); } });
                 panel!();
+                toggle!("Show on Discord", "Your profile says “Listening to VOISIFY” with the song and its cover while music plays on this PC, and links to the download.", discord);
+                if self.set.discord {
+                    let good = crate::discord::is_id(&self.set.discord_id);
+                    let said = if !good { "17 to 20 digits, from your application on Discord’s page." } else if self.discord.said.is_empty() { "Shows up as soon as a song plays." } else { &self.discord.said }.to_string();
+                    line!("Application ID", &said, h, {
+                        let r = Rect::from_min_size(pos2(end - 236., y + h / 2. - 20.), vec2(236., 40.));
+                        ui.painter().rect(r, self.round(12.), self.pal.bg2, Stroke::new(1., self.pal.line()), StrokeKind::Inside);
+                        let mut id = self.set.discord_id.clone();
+                        self.field(ui, "discord-id", r.shrink2(vec2(14., 4.)), &mut id, "Paste it here", 13., W::M, false);
+                        self.set.discord_id = id.chars().filter(|c| c.is_ascii_digit()).take(20).collect();
+                    });
+                    if !good { line!("You have none yet?", "On Discord’s page: New Application, call it VOISIFY, then copy its Application ID.", h, { if self.button(ui, "discordpage", pos2(end - 118., y + h / 2. - 21.), "Open page", None, true).1 { if let Err(e) = os::open("https://discord.com/developers/applications") { self.say(e); } } }); }
+                }
+                panel!();
                 toggle!("Keep playing in the tray when closed", "", close_to_tray);
                 toggle!("Start with Windows", "Quietly, in the tray.", autostart);
             }
@@ -1231,7 +1245,7 @@ impl App {
                 panel!();
                 line!("Start over with the look", "Colors, layout and movement as they were in the beginning. Pins and sign-in stay.", h, { if self.button(ui, "reset", pos2(end - 118., y + h / 2. - 21.), "Reset look", None, true).1 {
                     let (d, s) = (crate::store::Settings::default(), self.set.clone());
-                    self.set = crate::store::Settings { client_id: s.client_id, signed_in: s.signed_in, pins: s.pins, volume: s.volume, normalize: s.normalize, exclusive: s.exclusive, auto_gaming: s.auto_gaming, close_to_tray: s.close_to_tray, autostart: s.autostart, size: s.size, phone: s.phone, ..d };
+                    self.set = crate::store::Settings { client_id: s.client_id, signed_in: s.signed_in, pins: s.pins, volume: s.volume, normalize: s.normalize, exclusive: s.exclusive, auto_gaming: s.auto_gaming, close_to_tray: s.close_to_tray, autostart: s.autostart, size: s.size, phone: s.phone, discord: s.discord, discord_id: s.discord_id, ..d };
                 } });
             }
         }

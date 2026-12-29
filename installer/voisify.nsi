@@ -1,4 +1,4 @@
-; makensis -DVERSION=2.5.0 -DEXE=path\to\voisify.exe -DOUT=setup.exe voisify.nsi
+; makensis -DVERSION=2.6.0 -DEXE=path\to\voisify.exe -DOUT=setup.exe voisify.nsi
 ; For one user, without administrator rights. Same folder, shortcuts and entry in "Installed apps" as VOISIFY 1.x, so it replaces it.
 Unicode true
 SetCompressor /SOLID lzma

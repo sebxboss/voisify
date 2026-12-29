@@ -95,7 +95,7 @@ pub struct App {
     rested: bool, since: Option<Instant>, tell_at: Option<(Instant, u64)>, rest_at: Option<Instant>,
     pub devices: Vec<Device>, pub devices_open: bool, pub devices_said: Option<String>, devices_at: Option<Instant>,
     pub words: Option<(String, Words)>, pub words_at: Scroll, pub words_free: Option<Instant>, pub big_words: bool,
-    pub side: crate::side::Side, pub queue: bool, pub queue_at: Scroll, pub menu: Option<(egui::Pos2, Item, u64)>, pub small: bool, pub face: Option<Face>, pub flight: Option<Flight>, pub focused: bool, pub entered: Instant, pub section: usize, pub sleep: Option<(u32, Instant)>, pub mixing: Option<usize>, mixed: Option<(bool, Instant)>, line: Line, leftover: Vec<(String, Option<Instant>)>, pub phones: crate::phone::Phones, pub no_liked: bool, pub menu_play: Option<(u64, Play)>,
+    pub side: crate::side::Side, pub queue: bool, pub queue_at: Scroll, pub menu: Option<(egui::Pos2, Item, u64)>, pub small: bool, pub face: Option<Face>, pub flight: Option<Flight>, pub focused: bool, pub entered: Instant, pub section: usize, pub sleep: Option<(u32, Instant)>, pub mixing: Option<usize>, mixed: Option<(bool, Instant)>, line: Line, leftover: Vec<(String, Option<Instant>)>, pub phones: crate::phone::Phones, pub discord: crate::discord::Discord, pub no_liked: bool, pub menu_play: Option<(u64, Play)>,
 }
 
 impl App {
@@ -121,7 +121,7 @@ impl App {
             gaming: false, by_game: false, toast: None, me: None, tab: 0, filter: String::new(), sorted: None, drag: None, edits: Default::default(), editing: false, wish: None, back_at: None, find: Search::new(), palette: None, login_error: String::new(), login_wait: false, key: String::new(), hold: None,
             asked: Default::default(), known: HashMap::new(), looked: None, wins: vec![], maximized: false, focus: None, visible: true, spare: 0, hero_end: 250., key_hint: false, wishes: false,
             rested: false, since: None, tell_at: None, rest_at: None, devices: vec![], devices_open: false, devices_said: None, devices_at: None, words: None, words_at: Scroll::default(), words_free: None, big_words: false,
-            side: Default::default(), queue: false, queue_at: Scroll::default(), menu: None, small: false, face: None, flight: None, focused: true, entered: Instant::now(), section: 0, sleep: None, mixing: None, mixed: None, line: Line::default(), leftover: vec![], phones: Default::default(), no_liked: false, menu_play: None,
+            side: Default::default(), queue: false, queue_at: Scroll::default(), menu: None, small: false, face: None, flight: None, focused: true, entered: Instant::now(), section: 0, sleep: None, mixing: None, mixed: None, line: Line::default(), leftover: vec![], phones: Default::default(), discord: Default::default(), no_liked: false, menu_play: None,
         };
         a.job(|api| { images::sweep(); api.sweep(); Box::new(|_| {}) });
         a.recall();
@@ -177,6 +177,7 @@ impl App {
         if let Some(t) = self.next_own() { next = next.min(t); }
         if let Some(t) = self.player.due() { next = next.min(t.saturating_duration_since(Instant::now()) + Duration::from_millis(5)); self.wishes = true; } else if self.wishes { self.wishes = false; self.refresh(); }
         if let Some(t) = self.phone_tick() { next = next.min(t); }
+        self.discord_tick();
         next
     }
 

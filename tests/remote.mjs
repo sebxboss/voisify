@@ -1,6 +1,6 @@
 // The iPhone remote's PC side: a stand-in iPhone against the real program. node tests/remote.mjs [name…]
 // `swift` runs the iPhone app's own connection code instead (needs SWIFT=folder of the built ios package).
-import assert from 'node:assert/strict'; import { connect } from 'node:net'; import { spawn } from 'node:child_process'; import { randomBytes } from 'node:crypto'; import { start, wait } from './bench.mjs'; import { seal, mix, messages } from './seal.mjs';
+import assert from 'node:assert/strict'; import { connect } from 'node:net'; import { spawn } from 'node:child_process'; import { createServer } from 'node:net'; import { mkdtempSync, rmSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { randomBytes } from 'node:crypto'; import { start, wait } from './bench.mjs'; import { seal, mix, messages } from './seal.mjs';
 const until = async (f, what, ms = 8000) => { for (const t = Date.now(); Date.now() - t < ms; await wait(30)) { const v = f(); if (v) return v; } assert.fail('timed out: ' + what); };
 const cmd = (t, c) => t.cmds().filter(l => l[0] === 'cmd' && l[1] === c).map(l => l[2]), heard = t => t.cmds().filter(l => l[0] === 'song').map(l => l[1]);
 const ok = t => { assert.equal(t.code(), null, t.err()); assert.ok(!/panick/.test(t.err()), t.err()); };
@@ -19,6 +19,18 @@ async function phone(t, secret = SECRET) {
 const on = (o = {}) => start({ ...o, settings: { phone: KEY, ...o.settings } }), LIST = [0, 1, 2, 4, 5, 6, 7, 8, 9], uri = n => `spotify:track:t${n}`;
 const open = async (p, list, name = '') => { p.rows = []; p.list = null; p.do('open', { list, name }); await until(() => p.list?.list === list && !p.list.busy && p.list, list); };
 const tests = {
+  async discord() { // the song on the Discord profile, against a stand-in for the pipe Discord's program listens on
+    const dir = mkdtempSync(tmpdir() + '/voisify-discord-'), got = []; process.env.XDG_RUNTIME_DIR = dir;
+    const d = createServer(s => { let buf = Buffer.alloc(0); const say = v => { const x = Buffer.from(JSON.stringify(v)), h = Buffer.alloc(8); h.writeUInt32LE(1, 0); h.writeUInt32LE(x.length, 4); s.write(Buffer.concat([h, x])); };
+      s.on('data', c => { buf = Buffer.concat([buf, c]); while (buf.length >= 8 && buf.length >= 8 + buf.readUInt32LE(4)) { const op = buf.readUInt32LE(0), len = buf.readUInt32LE(4), v = JSON.parse(buf.subarray(8, 8 + len)); buf = buf.subarray(8 + len); got.push([op, v]); say(op === 0 ? { cmd: 'DISPATCH', evt: 'READY' } : { cmd: v.cmd, nonce: v.nonce }); } }); }).listen(dir + '/discord-ipc-0');
+    const t = await on({ settings: { discord: true, discord_id: '123456789012345678' } }); await wait(1800); const p = await phone(t); await until(() => p.now, 'news'); assert.equal(got.length, 0, 'nothing plays, so Discord is left alone');
+    const last = () => got.at(-1)?.[1].args?.activity, shown = () => got.filter(g => g[0] === 1 && g[1].args.activity).map(g => g[1].args.activity);
+    await open(p, 'spotify:playlist:p0'); p.do('play', { list: 'spotify:playlist:p0', n: 1, uri: uri(1) }); await until(() => p.now.playing && p.now.uri === uri(1), 'playing'); const a = await until(last, 'on the profile'); assert.deepEqual(got[0], [0, { v: 1, client_id: '123456789012345678' }]); assert.equal(a.type, 2); assert.equal(a.details, p.now.name); assert.ok(a.state.length > 1);
+    assert.equal(a.assets.large_text, 'Created by SebX'); assert.ok(a.assets.large_image.startsWith('http')); assert.deepEqual(a.buttons, [{ label: 'Download VOISIFY', url: 'https://github.com/sebxboss/voisify/releases/latest' }]); assert.ok(Math.abs(a.timestamps.end - a.timestamps.start - p.now.ms) < 2);
+    await wait(1500); p.do('toggle'); await until(() => got.at(-1)[1].cmd === 'SET_ACTIVITY' && !last(), 'a pause takes it away');
+    p.do('toggle'); await until(last, 'and play brings it back'); p.do('next'); await until(() => shown().at(-1).details !== a.details, 'the next song');
+    t.shot('discord-home'); await t.click(1093, 35); await wait(400); await t.click(180, 387); await wait(1200); t.shot('discord-settings'); ok(t); await t.stop(); d.close(); rmSync(dir, { recursive: true, force: true });
+  },
   async control() { // everything the player's buttons do
     const t = await on({ mixed: true }); await wait(1800); const p = await phone(t); await until(() => p.now && p.next && p.addresses, 'the first news'); assert.equal(p.now.trouble, ''); assert.equal(p.now.colors.length, 4);
     await open(p, 'playlists'); assert.equal(p.rows.length, 10); assert.equal(p.rows[0].kind, 'playlist'); await open(p, p.rows[0].uri); assert.equal(p.rows.length, 49, 'the first 50, one of them gone'); assert.equal(p.list.head.name, 'Ranked grind'); assert.ok(p.list.more);
