@@ -58,7 +58,7 @@ for what is described above. It loads covers straight from Spotify's picture ser
 ## Building and testing it
 
 `python3 ios/build.py <folder>` on a Mac with Xcode 26 makes the `.ipa`; there is no project file and nothing to install. `ios/Check/simulator.sh <folder>` starts the app in the simulator with a made-up
-PC and takes two pictures. The *iPhone* workflow does both on GitHub's Macs.
+PC and takes pictures. The *iPhone* workflow does both on GitHub's Macs.
 
 The connection (`ios/Core`) also runs on Linux, where it is tested against the real PC program: `swift build --package-path ios --scratch-path <folder>`, then
 `SWIFT=<folder>/debug/check node tests/remote.mjs`.
