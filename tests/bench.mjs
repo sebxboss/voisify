@@ -3,13 +3,20 @@ import { createServer } from 'node:http'; import { spawn, execFileSync } from 'n
 export const root = new URL('../', import.meta.url).pathname, shots = process.env.SHOTS || root + 'tests/shots/'; mkdirSync(shots, { recursive: true });
 const pics = tmpdir() + '/voisify-covers'; await covers(pics); let n = 0;
 export const wait = ms => new Promise(ok => setTimeout(ok, ms));
-export async function start({ settings = {}, signedIn = true, key = true, paired = true, state = {}, size = [1280, 820], args = [], last, real, beat = 10000, limit, bin = process.env.BIN || root + 'target/fast/debug/voisify' } = {}) {
-  const no = n++, id = `${process.pid}-${no}`, dir = `${tmpdir()}/voisify-test-${id}`, data = dir + '/home/.local/share/app.voisify.desktop'; rmSync(dir, { recursive: true, force: true }); mkdirSync(data + '/soloist', { recursive: true });
-  const api = { log: [], device: false, ...state }, answer = fake(api);
-  if (signedIn) { writeFileSync(data + '/dev-token', 'refresh-1'); writeFileSync(data + '/settings.json', JSON.stringify({ client_id: 'a'.repeat(32), signed_in: true, size, side: 0, ...settings })); } else writeFileSync(data + '/settings.json', JSON.stringify({ size, ...settings }));
-  if (last) writeFileSync(data + '/last.json', JSON.stringify(last)); if (key) writeFileSync(data + '/soloist/key-saved', ''); if (paired) writeFileSync(dir + '/paired', '');
+const num = u => +(u.match(/track:t(\d+)/)?.[1] ?? 9);
+/** What a start plays: the songs, as numbers, in the list's own order, and the place in them. Places count songs that no longer exist, playing passes over them. */
+function lined(api, x) {
+  const c = x.context_uri || '', p = c.match(/playlist:p(\d+)$/), all = x.uris ? x.uris.map(num) : p ? api.kept(+p[1]).songs : /:collection$/.test(c) ? Array.from({ length: 130 }, (_, i) => i === 20 ? null : i) : null;
+  if (!all) { const n = x.offset?.uri ? num(x.offset.uri) : 4 + (x.offset?.position ?? 5); return [Array.from({ length: 150 }, (_, i) => n + i), 0]; }
+  let k = x.offset?.uri ? Math.max(0, all.indexOf(num(x.offset.uri))) : (x.offset?.position ?? 0) + (c && api.astray || 0); while (all[k] == null && k < all.length) k++;
+  return [all.filter(n => n != null), all.slice(0, k).filter(n => n != null).length];
+}
+/** Spotify, its login, its pictures and the lyrics service, all made up. `dir`: where the fake player looks for what it has to play. */
+export async function serve(api, dir) {
+  const answer = fake(api);
   const srv = createServer((q, r) => { let b = ''; q.on('data', d => b += d); q.on('end', () => {
     const u = new URL(q.url, 'http://x'), send = (c, j, h = {}) => { r.writeHead(c, { 'content-type': 'application/json', ...h }); r.end(j == null ? '' : JSON.stringify(j)); };
+    if (u.pathname.startsWith('/behind/')) return send(200, lined(api, { context_uri: decodeURIComponent(u.pathname.slice(8)) })[0]);
     if (u.pathname.startsWith('/img/')) { const m = u.pathname.match(/(\d+)-/); r.writeHead(200); return r.end(readFileSync(`${pics}/${m[1]}.png`)); }
     if (u.pathname.startsWith('/accounts/')) { const f = Object.fromEntries(new URLSearchParams(b)); api.log.push(['TOKEN', f]); if (api.scope && f.grant_type === 'authorization_code') api.scope = 'playlist-modify-private playlist-modify-public'; return api.tokenFail ? send(400, { error: api.tokenFail }) : send(200, { access_token: 'tok', expires_in: 3600, refresh_token: 'refresh-2', ...(api.scope && { scope: api.scope }) }); }
     if (api.mute && u.pathname.startsWith('/labs/')) { api.log.push(['MUTE']); return send(503, {}); }
@@ -21,16 +28,24 @@ export async function start({ settings = {}, signedIn = true, key = true, paired
     if (u.pathname === '/labs/spotify-id-from-metadata/json') { const ways = JSON.parse(b), id = { 'Mara Kessler|BLOC 7': 't8', 'Mara Kessler Ilar|HEI': 't9', 'Mara Kessler Doru Vek|Sticla (feat. Doru Vek)': 't10', 'Mara Kessler|Night Shift': 't11' }; api.log.push(['WAYS', ways.length]); return send(200, ways.map(w => ({ ...w, spotify_track_ids: id[`${w.artist_name}|${w.track_name}`] ? [id[`${w.artist_name}|${w.track_name}`]] : null }))); }
     if (u.pathname.startsWith('/lyrics/')) { api.log.push(['LYRICS', u.pathname, Object.fromEntries(u.searchParams), q.headers['user-agent']]); const k = api.words ?? 'timed'; if (k === 'down') return send(503, {}); if (k === 'missing' || k === 'search' && u.pathname.endsWith('/get')) return u.pathname.endsWith('/get') ? send(404, {}) : send(200, []); return send(200, u.pathname.endsWith('/get') ? words(k, 'x') : [{ ...words('timed', 'x'), duration: 1 }, { ...words('timed', 'x'), duration: api.secs }]); }
     const p = u.pathname.slice(4), a = answer(q.method, p, u.searchParams, b && JSON.parse(b));
-    if (p === 'me/player/play' && !a?.status) { const x = JSON.parse(b), m = (x.uris?.[0] || x.offset?.uri || '').match(/track:t(\d+)/); writeFileSync(dir + '/api-play', JSON.stringify([m ? +m[1] : 4 + (x.offset?.position || 0), x.position_ms || 0, x.context_uri])); }
+    if (p === 'me/player/play' && !a?.status) { const x = JSON.parse(b), [list, at] = lined(api, x); writeFileSync(dir + '/api-play', JSON.stringify([list, at, x.position_ms || 0, x.context_uri, !!x.offset])); }
     if (a?.text) { r.writeHead(a.status); return r.end(a.text); } if (a?.status) return send(a.status, { error: { status: a.status, message: a.error, reason: a.reason ?? a.error } }, a.headers);
     a == null ? send(204) : send(200, JSON.parse(JSON.stringify(a).replaceAll('https://i.scdn.co', `http://127.0.0.1:${srv.address().port}/img`)));
   }); }).listen(0, '127.0.0.1'); await new Promise(o => srv.once('listening', o));
+  return srv;
+}
+export async function start({ settings = {}, signedIn = true, key = true, paired = true, mixed = false, state = {}, size = [1280, 820], args = [], last, real, beat = 10000, limit, bin = process.env.BIN || root + 'target/fast/debug/voisify' } = {}) {
+  const no = n++, id = `${process.pid}-${no}`, dir = `${tmpdir()}/voisify-test-${id}`, data = dir + '/home/.local/share/app.voisify.desktop'; rmSync(dir, { recursive: true, force: true }); mkdirSync(data + '/soloist', { recursive: true });
+  const api = { log: [], device: false, ...state };
+  if (signedIn) { writeFileSync(data + '/dev-token', 'refresh-1'); writeFileSync(data + '/settings.json', JSON.stringify({ client_id: 'a'.repeat(32), signed_in: true, size, side: 0, ...settings })); } else writeFileSync(data + '/settings.json', JSON.stringify({ size, ...settings }));
+  if (last) writeFileSync(data + '/last.json', JSON.stringify(last)); if (key) writeFileSync(data + '/soloist/key-saved', ''); if (paired) writeFileSync(dir + '/paired', ''); if (mixed) writeFileSync(dir + '/mixed', ''); // mixed: the account had shuffle on
+  const srv = await serve(api, dir);
   // the screen picks a free number itself and says so when it is ready: numbers of our own clash now and then. Without -noreset it turns everybody away for a moment whenever its last client leaves
   const X = spawn('Xvfb', ['-displayfd', '3', '-noreset', '-screen', '0', `${size[0]}x${size[1]}x24`], { stdio: ['ignore', 'ignore', 'ignore', 'pipe'] }), disp = await new Promise((ok, no) => { X.stdio[3].once('data', d => ok(+String(d))); X.once('exit', () => no(new Error('no virtual screen'))); });
   const env = { ...process.env, LOCALAPPDATA: undefined, HTTPS_PROXY: '', HTTP_PROXY: '', https_proxy: '', http_proxy: '', DISPLAY: `:${disp}`, HOME: dir + '/home', VOISIFY_TEST_SERVER: `http://127.0.0.1:${srv.address().port}`, VOISIFY_TEST_SOLOIST: root + 'tests/soloist.mjs', VOISIFY_TEST_DIR: dir, VOISIFY_TEST_BEAT: String(beat), ...(limit && { VOISIFY_TEST_LIMIT: '1' }), VOISIFY_TEST_PORT: String(20000 + (process.pid * 13 + no) % 30000), VOISIFY_TEST_FRAMES: dir + '/frames', PATH: dir + '/bin:' + process.env.PATH };
   if (real != null) { delete env.VOISIFY_TEST_SOLOIST; Object.assign(env, { HTTPS_PROXY: real, https_proxy: real, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }); } // Spotify's real player, fetched from Spotify
   mkdirSync(dir + '/bin'); writeFileSync(dir + '/bin/xdg-open', `#!/bin/bash\necho "$1" >> ${dir}/opened\n[ -x ${dir}/browser ] && ${dir}/browser "$1" &\n`, { mode: 0o755 });
-  let err = ''; const run = a => { const p = spawn(bin, a, { env }); p.stderr.on('data', d => err += d); return p; }, proc = run(args); let code = null; proc.on('exit', c => { code = c ?? 'signal'; });
+  let err = ''; const run = a => { const p = spawn(bin, a, { env }); p.stderr.on('data', d => err += d); return p; }, proc = run(args); let code = null; proc.on('exit', c => { code = c ?? 'signal'; }); process.on('exit', () => { proc.kill(); X.kill(); }); // also when a test fails
   const x = (...a) => { try { return execFileSync('xdotool', a.map(String), { env, encoding: 'utf8' }); } catch { return ''; } };
   const t = { dir, data, api, proc, err: () => err, code: () => code, again: () => run([]),
     shot: name => { const f = `${shots}${name}.png`; execFileSync('import', ['-window', 'root', f], { env }); if (+execFileSync('convert', [f, '-fill', 'black', '+opaque', '#ff0000', '-format', '%[fx:mean.r*w*h]', 'info:'], { encoding: 'utf8' }) > 40) throw new Error(`${name}: two parts of the page share a name (red frames in the picture)`); }, pixels: (name, crop) => execFileSync('convert', [`${shots}${name}.png`, '-crop', crop, '+repage', 'rgb:-'], { maxBuffer: 1e8 }), move: (a, b) => x('mousemove', a, b), click: async (a, b, k = 1) => { x('mousemove', a, b); await wait(60); x('click', k); await wait(120); }, wheel: async (k, times = 1) => { { x('click', '--repeat', times, '--delay', 12, k > 0 ? 5 : 4); } }, down: () => x('mousedown', 1), up: () => x('mouseup', 1),

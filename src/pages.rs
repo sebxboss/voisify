@@ -497,6 +497,7 @@ impl App {
                     if self.mini(ui, &key, Rect::from_min_max(pos2(l, top), pos2(x + 296., top + 96.)), 84., i, &i.by()) { self.play(songs(items, n)); }
                 }
             }
+            if i.kind == Kind::Track { self.menu_goes_on(i, || songs(items, n)); }
         }
         ui.set_clip_rect(clip);
     }
@@ -609,7 +610,9 @@ impl App {
             let r = Rect::from_min_size(pos2(m.x, y + n as f32 * 58. + aside), vec2(m.inner(), 58.));
             let id = format!("liked{}", i.uri); // also read by the right-click menu
             let on = liked.then(|| ui.data(|d| d.get_temp::<bool>(Id::unique(&id))).unwrap_or(true));
-            match self.row(ui, &format!("row{n}"), r, place, i, plain, on, moves) {
+            let hit = self.row(ui, &format!("row{n}"), r, place, i, plain, on, moves);
+            self.menu_goes_on(i, || play(n));
+            match hit {
                 RowHit::Play => self.play(play(n)),
                 RowHit::Heart => { let v = !on.unwrap_or(true); ui.data_mut(|d| d.insert_temp(Id::unique(&id), v)); self.like(i.uri.clone(), v); }
                 RowHit::Drag => if let Some(p) = ui.input(|i| i.pointer.press_origin()) { self.drag = Some(Drag { what: what.clone(), from: n, uri: i.uri.clone(), grab: p.y - r.min.y, born: self.frame }); ui.ctx().request_repaint(); },
@@ -714,7 +717,9 @@ impl App {
             return self.stand_in(ui, m, y, String::new());
         }
         let (y, order) = self.sorter(ui, m, y, "liked", &What::Liked, &page, false);
-        let from = |n| match &order { Some(o) => Play::sorted(&page.items, o, n), None => songs(&page.items, n) };
+        // as a list of Spotify's it goes on past what is loaded here
+        let all = self.me.as_ref().filter(|m| !m.id.is_empty() && !self.no_liked).map(|m| format!("spotify:user:{}:collection", m.id));
+        let from = |n| match (&order, &all) { (Some(o), _) => Play::sorted(&page.items, o, n), (_, Some(u)) => Play::within(u, &page.items, n), _ => songs(&page.items, n) };
         if play { self.play(from(0)); }
         self.songs(ui, m, y, &What::Liked, &page.items, order.as_ref().map(|o| &o[..]), false, true, false, from)
     }

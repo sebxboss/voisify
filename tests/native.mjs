@@ -21,7 +21,7 @@ const tests = {
     const t = await start(); await wait(1500);
     for (const p of ['discover', 'library', 'liked']) { await t.click(DOCK[p], 35); t.move(640, 780); await wait(1500); t.shot(p); }
     t.move(640, 500); await t.wheel(1, 70); await wait(1500); await t.wheel(1, 60); await wait(1200); assert.deepEqual(t.sent('me/tracks').map(l => +l[2].offset), [0, 50, 100]);
-    await t.wheel(-1, 160); await wait(800); t.move(300, 230); await wait(200); await t.click(80, 399); const play = await until(() => t.sent('me/player/play').at(-1), 'song starts'); assert.equal(play[2].device_id, 'd9'); assert.deepEqual(play[3].uris.slice(0, 2), ['spotify:track:t0', 'spotify:track:t1']);
+    await t.wheel(-1, 160); await wait(800); t.move(300, 230); await wait(200); await t.click(80, 399); const play = await until(() => t.sent('me/player/play').at(-1), 'song starts'); assert.equal(play[2].device_id, 'd9'); assert.match(play[3].context_uri, /^spotify:user:.+:collection$/); assert.equal(play[3].offset.position, 0);
     await wait(500); t.shot('playing');
     await t.click(DOCK.library, 35); await wait(600); await t.click(140, 260); await wait(1200); t.shot('playlist'); await t.click(80, 521); await wait(700); assert.equal(t.sent('me/player/play').at(-1)[3].context_uri, 'spotify:playlist:p0');
     await t.click(70, 97); await wait(500); await t.click(385, 131); await wait(900); t.shot('library-artists'); await t.click(140, 260); await wait(1500); t.shot('artist'); t.move(640, 500); await t.wheel(1, 8); await wait(700); await t.click(140, 420); await wait(1000); t.shot('album'); ok(t); await t.stop();

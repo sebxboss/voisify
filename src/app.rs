@@ -19,18 +19,33 @@ impl Now {
 /// Something to start: a playlist, album or artist (`context`), a place in it (`at`), and the songs from there on as far as they are known.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
-pub struct Play { pub context: String, pub at: Option<u32>, pub songs: Vec<String>, pub first: Option<Item>, #[serde(skip)] pub rest: Vec<Item> } // rest: what follows, for the screen
+pub struct Play { pub context: String, pub at: Option<u32>, pub songs: Vec<String>, pub first: Option<Item>, #[serde(skip)] pub rest: Vec<Item>, #[serde(default)] pub mixed: bool } // rest: what follows, for the screen; mixed: shuffled, otherwise the songs come as they are listed
 impl Play {
     pub fn all(i: &Item) -> Self { Play { context: i.uri.clone(), ..Default::default() } }
-    pub fn songs(items: &[Item], from: usize) -> Self { Play { songs: items.iter().skip(from).take(100).map(|t| t.uri.clone()).collect(), first: items.get(from).cloned(), rest: items.iter().skip(from + 1).take(10).cloned().collect(), ..Default::default() } }
+    pub fn songs(items: &[Item], from: usize) -> Self { Play { songs: items.iter().skip(from).take(1000).map(|t| t.uri.clone()).collect(), first: items.get(from).cloned(), rest: items.iter().skip(from + 1).take(99).cloned().collect(), ..Default::default() } }
     /// The songs from place `n` of a sorted list on.
-    pub fn sorted(items: &[Item], order: &[u32], n: usize) -> Self { Play::songs(&order.iter().skip(n).take(100).map(|o| items[*o as usize].clone()).collect::<Vec<_>>(), 0) }
+    pub fn sorted(items: &[Item], order: &[u32], n: usize) -> Self { Play::songs(&order.iter().skip(n).take(1000).map(|o| items[*o as usize].clone()).collect::<Vec<_>>(), 0) }
     pub fn within(context: &str, items: &[Item], n: usize) -> Self { Play { context: context.into(), at: Some(items[n].at), ..Play::songs(items, n) } }
 }
 /// A start that has not been heard yet. The first route is Spotify's servers (they know lists and places in them), the second the player itself.
-struct Start { play: Play, ms: f64, second: bool, sent: Option<Instant>, old: Option<String>, begun: Instant, id: u64, why: Option<String> }
+struct Start { play: Play, ms: f64, second: bool, sent: Option<Instant>, old: Option<String>, begun: Instant, id: u64, why: Option<String>, sure: bool } // sure: nothing else can have changed the song since
 /// Songs VOISIFY hands to the player one after the other, when Spotify's servers could not take the whole list.
-struct Own { songs: Vec<String>, at: usize, queued: bool }
+struct Own { songs: Vec<String>, rest: Vec<Item>, at: usize, queued: bool }
+impl Own {
+    /// What comes next, for the screen.
+    fn next(&self) -> impl Iterator<Item = (Item, String)> + '_ {
+        self.songs.iter().skip(self.at + 1).take(30).map(|u| (self.rest.iter().find(|i| i.uri == *u).cloned().unwrap_or_else(|| Item { id: u.rsplit(':').next().unwrap_or("").into(), uri: u.clone(), ..Default::default() }), "context".to_string()))
+    }
+}
+/// How many songs Spotify's servers get at once. The rest VOISIFY hands over itself when their turn comes.
+const BATCH: usize = 100;
+/// The songs of a start that is no list of Spotify's, and which of them plays: for going on after a pause and past the last one Spotify was given.
+#[derive(Default)]
+struct Line { songs: Vec<String>, at: usize }
+impl Line {
+    /// The place of a song, from the one that plays on first: the same song can be in a list twice.
+    fn find(&self, uri: &str) -> Option<usize> { self.songs.iter().skip(self.at).position(|u| u == uri).map(|n| n + self.at).or_else(|| self.songs.iter().position(|u| u == uri)) }
+}
 
 #[derive(Default)]
 pub struct Slot { pub page: Rc<Page>, pub busy: bool, pub error: Option<String>, pub at: Option<Instant>, pub seen: Option<Instant>, checked: Option<Instant>, turn: u32 }
@@ -78,7 +93,7 @@ pub struct App {
     rested: bool, since: Option<Instant>, tell_at: Option<(Instant, u64)>, rest_at: Option<Instant>,
     pub devices: Vec<Device>, pub devices_open: bool, pub devices_said: Option<String>, devices_at: Option<Instant>,
     pub words: Option<(String, Words)>, pub words_at: Scroll, pub words_free: Option<Instant>, pub big_words: bool,
-    pub side: crate::side::Side, pub queue: bool, pub queue_at: Scroll, pub menu: Option<(egui::Pos2, Item, u64)>, pub small: bool, pub face: Option<Face>, pub flight: Option<Flight>, pub focused: bool, pub entered: Instant, pub section: usize, pub sleep: Option<(u32, Instant)>, pub mixing: Option<usize>, mix_shuffle: bool,
+    pub side: crate::side::Side, pub queue: bool, pub queue_at: Scroll, pub menu: Option<(egui::Pos2, Item, u64)>, pub small: bool, pub face: Option<Face>, pub flight: Option<Flight>, pub focused: bool, pub entered: Instant, pub section: usize, pub sleep: Option<(u32, Instant)>, pub mixing: Option<usize>, mixed: Option<(bool, Instant)>, line: Line, leftover: Vec<(String, Option<Instant>)>, pub no_liked: bool, pub menu_play: Option<(u64, Play)>,
 }
 
 impl App {
@@ -104,7 +119,7 @@ impl App {
             gaming: false, by_game: false, toast: None, me: None, tab: 0, filter: String::new(), sorted: None, drag: None, edits: Default::default(), editing: false, wish: None, back_at: None, find: Search::new(), palette: None, login_error: String::new(), login_wait: false, key: String::new(), hold: None,
             asked: Default::default(), known: HashMap::new(), looked: None, wins: vec![], maximized: false, focus: None, visible: true, spare: 0, hero_end: 250., key_hint: false, wishes: false,
             rested: false, since: None, tell_at: None, rest_at: None, devices: vec![], devices_open: false, devices_said: None, devices_at: None, words: None, words_at: Scroll::default(), words_free: None, big_words: false,
-            side: Default::default(), queue: false, queue_at: Scroll::default(), menu: None, small: false, face: None, flight: None, focused: true, entered: Instant::now(), section: 0, sleep: None, mixing: None, mix_shuffle: false,
+            side: Default::default(), queue: false, queue_at: Scroll::default(), menu: None, small: false, face: None, flight: None, focused: true, entered: Instant::now(), section: 0, sleep: None, mixing: None, mixed: None, line: Line::default(), leftover: vec![], no_liked: false, menu_play: None,
         };
         a.job(|api| { images::sweep(); api.sweep(); Box::new(|_| {}) });
         a.recall();
@@ -455,21 +470,49 @@ impl App {
         self.refresh();
     }
     fn message(&mut self, v: &Value) {
+        let list = self.own.is_some().then(|| self.player.context.clone());
         let n = self.player.hear(v);
+        if let Some(l) = list.filter(|_| self.player.context.0.is_empty()) { self.player.context = l; } // song by song is still that list
         if n.volume && self.volume_at.is_none() && self.player.active { let v = self.player.volume.get(); self.volume_sent = None; if self.set.volume != v { self.set.volume = v; if v < 100 { self.set.boost = 100; } self.changed(); } }
         if n.active == Some(false) && self.start.is_none() { self.look_at = Some(Instant::now() + Duration::from_millis(700)); }
         if n.active == Some(true) { self.remote = None; }
         if n.ask { self.engine.tell("get_state", json!({})); }
         if self.player.bare.is_some() { self.fill(); }
         if n.song || n.active == Some(true) { self.engine.tell("get_queue", json!({ "limit": 30 })); self.fill(); }
-        if v["type"] == "queue_changed" { self.fill(); }
+        if v["type"] == "queue_changed" {
+            for l in self.leftover.iter_mut().filter(|l| l.1.is_none() && !self.player.next.iter().any(|n| n.1 == "queue" && n.0.uri == l.0)) { l.1 = Some(Instant::now()); }
+            self.player.next.retain(|n| n.1 != "queue" || !self.leftover.iter().any(|l| l.0 == n.0.uri));
+            if let Some(o) = &self.own { // the player knows of one song at a time; what follows is for VOISIFY to know
+                let ours = o.songs.get(o.at + 1).filter(|_| o.queued);
+                let mut l: Vec<_> = self.player.next.drain(..).filter(|n| n.1 == "queue" && Some(&n.0.uri) != ours).collect();
+                l.extend(o.next());
+                self.player.next = l;
+            }
+            self.fill();
+        }
         if let Some(s) = &self.start {
             let uri = self.player.item.as_ref().map(|i| &i.uri);
-            if self.player.sounding() && !self.player.waiting && (uri != s.old.as_ref() || self.player.ms() < s.ms + s.begun.elapsed().as_millis() as f64 + 3000.) { self.start = None; self.remember(); if std::mem::take(&mut self.mix_shuffle) && !self.player.shuffle.get() { self.shuffle(); } }
+            if self.player.sounding() && !self.player.waiting && (uri != s.old.as_ref() || self.player.ms() < s.ms + s.begun.elapsed().as_millis() as f64 + 3000.) {
+                // neither what was clicked nor what comes right after it (Spotify passes over songs it may not play)
+                let other = s.sure && !s.second && !s.play.mixed && uri != s.old.as_ref() && s.play.first.as_ref().zip(self.player.item.as_ref()).is_some_and(|(a, b)| !b.name.is_empty() && a.name != b.name && !s.play.songs.iter().take(4).any(|u| *u == b.uri));
+                if other {
+                    if s.play.context.ends_with(":collection") { self.no_liked = true; }
+                    self.player.expect(s.play.first.clone(), s.ms); // what the player says about the other song is old news from now on
+                    self.start.as_mut().unwrap().why = Some("Spotify started another song".into());
+                    self.not_heard();
+                } else { self.start = None; self.remember(); }
+            }
+        } else if let Some(k) = self.leftover.iter().position(|l| n.song && self.player.item.as_ref().is_some_and(|i| i.uri == l.0) && l.1.is_none_or(|t| t.elapsed() < Duration::from_secs(3))) {
+            self.leftover.remove(k);
+            self.engine.tell("skip_next", json!({}));
+            self.player.skip();
         } else if n.song {
-            if let Some(o) = &mut self.own { if o.queued { o.at += 1; o.queued = false; } else { self.own = None; } }
+            let by_hand = self.player.item.as_ref().is_some_and(|i| self.player.next.iter().any(|n| n.1 == "queue" && n.0.uri == i.uri)); // comes in between
+            if let Some(k) = self.player.item.as_ref().and_then(|i| self.line.find(&i.uri)) { self.line.at = k; }
+            if let Some(o) = self.own.as_mut().filter(|_| !by_hand) { if o.queued { o.at += 1; o.queued = false; } else { self.own = None; } }
             self.remember();
         }
+        self.in_order();
         if let Some(m) = n.error { engine::note(&self.engine.log, &format!("voisify: the player says: {m}")); if self.start.as_ref().is_some_and(|s| s.sent.is_some()) { self.start.as_mut().unwrap().why = Some(format!("Spotify’s player: {m}")); self.not_heard(); } }
     }
     /// Brings the screen in line with what is known.
@@ -514,11 +557,13 @@ impl App {
         let i = self.player.item.clone()?;
         let ms = self.player.ms();
         if let Some(s) = &self.start { return Some((s.play.clone(), s.ms)); }
-        if let Some(o) = &self.own { return Some((Play { songs: o.songs[o.at..].to_vec(), first: Some(i), ..Default::default() }, ms)); }
+        if let Some(o) = &self.own { return Some((Play { songs: o.songs[o.at..].to_vec(), first: Some(i), rest: o.next().map(|n| n.0).filter(|i| !i.name.is_empty()).collect(), ..Default::default() }, ms)); }
+        let (context, mixed) = (self.player.context.0.clone(), self.mixed.map_or(self.player.shuffle.get(), |m| m.0));
         let mut songs = vec![i.uri.clone()];
         songs.extend(self.player.next.iter().map(|n| n.0.uri.clone()));
+        if context.is_empty() && !mixed { if let Some(n) = self.line.find(&i.uri) { songs = self.line.songs[n..].to_vec(); } } // the player tells only the next few
         if songs.len() == 1 { if let Some((l, _)) = &self.last { if l.songs.first() == Some(&i.uri) { songs = l.songs.clone(); } } }
-        Some((Play { context: self.player.context.0.clone(), at: None, songs, first: Some(i), rest: vec![] }, ms))
+        Some((Play { context, at: None, songs, first: Some(i), rest: self.player.next.iter().map(|n| n.0.clone()).collect(), mixed }, ms))
     }
     /// The last song survives a restart of VOISIFY.
     pub fn remember(&mut self) {
@@ -605,7 +650,7 @@ impl App {
     /// Everything that starts music goes through here and plays on this PC. The newest click wins.
     pub fn play(&mut self, p: Play) { self.keep_search(); self.begin(p, 0.); }
     fn begin(&mut self, p: Play, ms: f64) {
-        self.own = None;
+        if let Some(o) = self.own.take() { self.leave(&o); }
         match &self.status {
             Status::Ready => {}
             Status::Off | Status::NoKey | Status::Pairing => { self.pending = Some((p, ms)); if self.view != View::Player { self.go(View::Player); } return; }
@@ -616,11 +661,25 @@ impl App {
         self.player.expect(p.first.clone(), ms);
         if !p.rest.is_empty() { self.player.next = p.rest.iter().map(|i| (i.clone(), "context".to_string())).collect(); }
         self.remote = None;
-        // a whole list from its beginning needs nobody but the player itself
-        let second = !p.context.is_empty() && ms == 0. && (p.songs.is_empty() && p.at.is_none() && p.first.is_none() || p.at == Some(0) && !self.player.shuffle.get());
-        self.start = Some(Start { play: p, ms, second: false, sent: None, old, begun: Instant::now(), id, why: None });
+        if self.player.context.0 != p.context { self.player.context = (if crate::player::is_list(&p.context) { p.context.clone() } else { String::new() }, String::new()); }
+        self.line = Line { songs: if p.context.is_empty() { p.songs.clone() } else { vec![] }, at: 0 };
+        self.mixed = Some((p.mixed, Instant::now() + Duration::from_secs(15)));
+        self.in_order();
+        // a whole list from its beginning needs nobody but the player itself, unless it still shuffles
+        let second = !p.context.is_empty() && ms == 0. && (p.mixed || !self.player.shuffle.get()) && (p.songs.is_empty() && p.at.is_none() && p.first.is_none() || p.at == Some(0) && !p.mixed && !p.context.ends_with(":collection"));
+        self.start = Some(Start { play: p, ms, second: false, sent: None, old, begun: Instant::now(), id, why: None, sure: true });
         if second { self.engine.tell("play", json!({ "uri": self.start.as_ref().unwrap().play.context })); self.start.as_mut().unwrap().sent = Some(Instant::now()); } else { self.by_servers(); }
         self.refresh();
+    }
+    /// Songs come as they are listed, unless Shuffle was pressed for this list. The player itself carries shuffling along from one list
+    /// to the next, and takes it over from the account when it becomes the device.
+    fn in_order(&mut self) {
+        let Some((mixed, until)) = self.mixed else { return };
+        if Instant::now() > until { self.mixed = None; return; }
+        if !self.player.active || self.player.shuffle.get() == mixed { return; }
+        self.player.shuffle.want(mixed);
+        self.engine.tell("set_shuffle", json!({ "enabled": mixed }));
+        self.engine.tell("get_queue", json!({ "limit": 30 }));
     }
     fn by_servers(&mut self) {
         let Some(s) = &mut self.start else { return };
@@ -628,8 +687,8 @@ impl App {
         let (p, ms, mine) = (s.play.clone(), s.ms, s.id);
         let (engine, clicks, device) = (self.engine.clone(), self.clicks.clone(), self.device.clone());
         self.job(move |api| {
-            let mut body = if p.context.is_empty() { json!({ "uris": p.songs }) } else { json!({ "context_uri": p.context }) };
-            if !p.context.is_empty() { if let Some(o) = p.at.map(|n| json!({ "position": n })).or_else(|| p.songs.first().map(|u| json!({ "uri": u }))) { body["offset"] = o; } }
+            let mut body = if p.context.is_empty() { json!({ "uris": p.songs[..p.songs.len().min(BATCH)] }) } else { json!({ "context_uri": p.context }) };
+            if !p.context.is_empty() { if let Some(o) = p.at.map(|n| json!({ "position": n })).or_else(|| p.songs.first().map(|u| json!({ "uri": u }))).or_else(|| (!p.mixed && ["spotify:playlist:", "spotify:album:"].iter().any(|k| p.context.starts_with(k))).then(|| json!({ "position": 0 }))) { body["offset"] = o; } }
             if ms > 0. { body["position_ms"] = json!(ms as u64); }
             let (mut why, own) = (None, engine.device()); // an earlier setup can still be listed under the same name
             for i in 0..5u64 {
@@ -649,7 +708,7 @@ impl App {
                 std::thread::sleep(Duration::from_millis(300 + 200 * i));
             }
             Box::new(move |a| {
-                if let Some(e) = &why { a.failed(e); }
+                if let Some(e) = &why { a.failed(e); if (400..404).contains(&e.status) && p.context.ends_with(":collection") { a.no_liked = true; } }
                 let Some(s) = a.start.as_mut().filter(|s| s.id == mine) else { return };
                 s.sent = Some(Instant::now());
                 if let Some(e) = why { s.why = Some(e.text); a.not_heard(); }
@@ -672,14 +731,24 @@ impl App {
         }
         s.second = true;
         if s.play.songs.is_empty() { self.by_servers(); return; }
-        let (songs, ms) = (s.play.songs.clone(), s.ms);
+        let (songs, rest, ms) = (s.play.songs.clone(), s.play.rest.clone(), s.ms);
         s.sent = Some(Instant::now());
         self.engine.tell("play", json!({ "uri": songs[0] }));
         if ms > 1000. { self.engine.tell("seek", json!({ "position_ms": ms as u64 })); }
-        self.own = Some(Own { songs, at: 0, queued: false });
+        let o = Own { songs, rest, at: 0, queued: false };
+        self.player.next = o.next().collect();
+        self.own = Some(o);
     }
     /// Hands over the next song shortly before the current one ends. Returns when to look again.
     fn next_own(&mut self) -> Option<Duration> {
+        if self.own.is_none() && self.start.is_none() && self.line.songs.len() > BATCH && self.player.context.0.is_empty() && !self.player.shuffle.get() {
+            if let Some(n) = self.player.item.as_ref().and_then(|i| self.line.find(&i.uri)) {
+                if n + 1 == BATCH { // the last one Spotify was given
+                    let rest = self.line.songs[BATCH..].iter().take(99).filter_map(|u| self.slots.values().flat_map(|s| s.page.items.iter()).find(|i| i.uri == *u).cloned()).collect();
+                    self.own = Some(Own { songs: self.line.songs.clone(), rest, at: n, queued: false });
+                }
+            }
+        }
         let o = self.own.as_mut().filter(|o| !o.queued && o.at + 1 < o.songs.len())?;
         if !self.player.sounding() || self.start.is_some() { return None; }
         let left = self.player.item.as_ref()?.ms as f64 - self.player.ms() - 9000.;
@@ -694,7 +763,7 @@ impl App {
     }
     /// Go on with the last song, or bring the music over from another device.
     pub fn resume(&mut self) {
-        if let Some(r) = self.remote.take() { let p = Play { context: r.context.0.clone(), at: None, songs: vec![r.item.uri.clone()], first: Some(r.item.clone()), rest: vec![] }; self.begin(p, r.ms()); return; }
+        if let Some(r) = self.remote.take() { let p = Play { context: r.context.0.clone(), at: None, songs: vec![r.item.uri.clone()], first: Some(r.item.clone()), rest: vec![], mixed: r.shuffle }; self.begin(p, r.ms()); return; }
         if self.player.item.is_some() || self.last.is_some() { self.go_on(); return; }
         self.job(|api| { let r = api.load(&What::Recent, 0, false, 0); Box::new(move |a| match r { Ok(p) if !p.items.is_empty() => a.play(Play::songs(&p.items, 0)), Ok(_) => a.say("Pick something to play first."), Err(e) => { a.failed(&e); a.say(e.text); } }) });
     }
@@ -721,16 +790,16 @@ impl App {
     pub fn skip(&mut self, next: bool) {
         match self.now.source {
             Source::Here if !self.player.active => {
-                if next { if let Some((mut p, _)) = self.here() { if p.songs.len() > 1 { p.songs.remove(0); p.first = self.player.next.first().map(|n| n.0.clone()); p.at = None; self.begin(p, 0.); } } } else { self.seek(0.); }
+                if next { if let Some((mut p, _)) = self.here() { if p.songs.len() > 1 { p.songs.remove(0); p.first = p.rest.iter().find(|i| i.uri == p.songs[0]).cloned(); if p.first.is_some() { p.rest.remove(0); } p.at = None; self.begin(p, 0.); } } } else { self.seek(0.); }
             }
             Source::Here => {
-                if let Some(o) = &self.own {
-                    let to = if next { o.at + 1 } else if self.player.ms() > 3000. || o.at == 0 { o.at } else { o.at - 1 };
-                    if to < o.songs.len() && !(next && o.queued) {
-                        let songs = o.songs.clone();
-                        self.begin_own(songs, to);
-                        return;
-                    }
+                if let Some(s) = &mut self.start { s.sure = false; }
+                let by_hand = next && self.player.next.first().is_some_and(|n| n.1 == "queue");
+                let ms = self.player.ms();
+                if let Some(o) = self.own.as_mut().filter(|_| !by_hand) {
+                    let to = if next { o.at + 1 } else if ms > 3000. || o.at == 0 { o.at } else { o.at - 1 };
+                    if next && o.queued { o.at += 1; o.queued = false; } // the player has it already
+                    else if to < o.songs.len() { self.begin_own(to); return; }
                 }
                 if next { self.player.skip(); }
                 self.engine.tell(if next { "skip_next" } else { "skip_prev" }, json!({}));
@@ -742,13 +811,20 @@ impl App {
         }
         self.refresh();
     }
-    fn begin_own(&mut self, songs: Vec<String>, at: usize) {
+    /// The next song was lined up already when something else was started. The player cannot take it back, so it is passed over when it comes.
+    fn leave(&mut self, o: &Own) { if let Some(u) = o.songs.get(o.at + 1).filter(|_| o.queued) { self.leftover.push((u.clone(), None)); } }
+    fn begin_own(&mut self, at: usize) {
+        let Some(mut o) = self.own.take() else { return };
+        self.leave(&o);
         let id = self.clicks.fetch_add(1, SeqCst) + 1;
         let old = self.player.item.as_ref().map(|i| i.uri.clone());
-        self.player.expect(None, 0.);
-        self.engine.tell("play", json!({ "uri": songs[at] }));
-        self.start = Some(Start { play: Play { songs: songs[at..].to_vec(), ..Default::default() }, ms: 0., second: true, sent: Some(Instant::now()), old, begun: Instant::now(), id, why: None });
-        self.own = Some(Own { songs, at, queued: false });
+        let first = o.rest.iter().find(|i| i.uri == o.songs[at]).cloned();
+        self.player.expect(first.clone(), 0.);
+        self.engine.tell("play", json!({ "uri": o.songs[at] }));
+        self.start = Some(Start { play: Play { songs: o.songs[at..].to_vec(), first, rest: o.rest.clone(), ..Default::default() }, ms: 0., second: true, sent: Some(Instant::now()), old, begun: Instant::now(), id, why: None, sure: false });
+        (o.at, o.queued) = (at, false);
+        self.player.next = o.next().collect();
+        self.own = Some(o);
         self.refresh();
     }
     // ---------- other devices ----------
@@ -804,9 +880,7 @@ impl App {
     }
 
     pub fn shuffled(&mut self, p: Play) {
-        if self.player.active && !self.player.shuffle.get() { self.player.shuffle.want(true); self.engine.tell("set_shuffle", json!({ "enabled": true })); }
-        self.play(p);
-        self.mix_shuffle = true;
+        self.play(Play { mixed: true, ..p });
     }
     /// A list made on the spot from what you listen to. See `Api::mix`.
     pub fn mix(&mut self, n: usize) {
@@ -823,9 +897,14 @@ impl App {
     /// Jumps to a song that is coming up.
     pub fn jump(&mut self, n: usize) {
         let Some((i, source)) = self.player.next.get(n).cloned() else { return };
-        let context = self.player.context.0.clone();
-        if source == "context" && !context.is_empty() && self.own.is_none() && n > 2 {
-            self.begin(Play { context, at: None, songs: self.player.next[n..].iter().map(|x| x.0.uri.clone()).collect(), first: Some(i), rest: self.player.next[n + 1..].iter().map(|x| x.0.clone()).collect() }, 0.);
+        if let Some(o) = self.own.as_ref().filter(|_| source == "context") {
+            let to = o.at + 1 + self.player.next[..n].iter().filter(|x| x.1 == "context").count();
+            if to < o.songs.len() && !(o.queued && to == o.at + 1) { self.begin_own(to); return; }
+        }
+        let (context, mixed) = (self.player.context.0.clone(), self.mixed.map_or(self.player.shuffle.get(), |m| m.0));
+        if source == "context" && self.own.is_none() && n > 2 {
+            let songs = match self.line.find(&i.uri).filter(|_| context.is_empty() && !mixed) { Some(k) => self.line.songs[k..].to_vec(), None => self.player.next[n..].iter().map(|x| x.0.uri.clone()).collect() };
+            self.begin(Play { context, at: None, songs, first: Some(i), rest: self.player.next[n + 1..].iter().map(|x| x.0.clone()).collect(), mixed }, 0.);
         } else { for _ in 0..=n { self.skip(true); } }
     }
     pub fn enqueue(&mut self, i: &Item) {
@@ -847,6 +926,7 @@ impl App {
     }
     pub fn shuffle(&mut self) {
         let on = !self.now.shuffle;
+        self.mixed = None;
         match self.now.source { Source::Here => { self.player.shuffle.want(on); self.engine.tell("set_shuffle", json!({ "enabled": on })); self.engine.tell("get_queue", json!({ "limit": 30 })); } Source::Remote => { if let Some(r) = &mut self.remote { r.shuffle = on; } self.on_remote("PUT", "shuffle", vec![("state", on.to_string())]); } _ => {} }
         self.refresh();
     }

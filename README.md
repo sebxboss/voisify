@@ -3,9 +3,11 @@
 A music player for Windows 10 and 11 that stays out of your game's way. It plays Spotify's music on your account. It is one
 native program written in Rust: no browser engine, no Spotify app, no browser tab.
 
+There is a native app for Android too, built on the same idea: **[docs/ANDROID.md](docs/ANDROID.md)**. The rest of this page is about the PC.
+
 ## Install
 
-Run `VOISIFY_2.4.0_x64-setup.exe`. It installs for your user only, so it asks for no administrator rights, and replaces
+Run `VOISIFY_2.4.2_x64-setup.exe`. It installs for your user only, so it asks for no administrator rights, and replaces
 an older VOISIFY if one is there. It asks whether you want a shortcut on the desktop and whether VOISIFY should start together with
 Windows; without a window: `/S /DESKTOP=1 /AUTOSTART=1`. Windows shows "Windows protected your PC" because the file is not code-signed:
 choose **More info**, then **Run anyway**.
@@ -46,6 +48,8 @@ the lyrics open; *Settings, Sound, Lyrics* turns that off. And while Spotify ref
 - **Always up to date**: what you add, move or remove in the Spotify app shows up by itself, at the latest a minute later, while the playlist is open.
 - **Sorting** by title, artist, album, date added or length, remembered per playlist and for Liked Songs. The music follows the order you see;
   on Spotify the playlist stays as it is.
+- **Songs in order**: Play, or a click on a song, always goes on in the order you see, even if shuffle was on before. The *Shuffle* button of a list shuffles that list
+  only, and the shuffle button in the player changes what plays right now.
 - **Mixes for You**: *Heavy rotation*, *Old loves*, *Liked, shuffled* and *Surprise me* are put together by VOISIFY itself, fresh with every click.
 - **Lyrics** (`T`): lit line by line, word by word where the collection knows the words' times. A click on a line jumps there.
 - **Equalizer** (`E`): ten bands, 16 ready-made curves, and volume up to 400 % with a limiter against distortion.
@@ -91,7 +95,7 @@ If it still misbehaves, *Settings, Account, Copy report* says what the player di
 
 On Windows, with [Rust](https://rustup.rs) and the Visual Studio C++ build tools: `cargo build --release`.
 On Linux, with `mingw-w64`: `cargo build --release --target x86_64-pc-windows-gnu`.
-The installer: `makensis -DVERSION=2.4.0 -DEXE=<path to voisify.exe> -DOUT=setup.exe installer/voisify.nsi`.
+The installer: `makensis -DVERSION=2.4.2 -DEXE=<path to voisify.exe> -DOUT=setup.exe installer/voisify.nsi`.
 
 | Where | What |
 |---|---|

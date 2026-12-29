@@ -5,3 +5,6 @@ node_modules/
 shots/
 dist/
 __pycache__/
+*.p12
+voisify-signing.txt
+*.apk

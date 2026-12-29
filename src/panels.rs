@@ -111,7 +111,7 @@ impl App {
                 for (n, i) in before.iter().take(5).enumerate() { if self.queue_row(ui, &format!("b{n}"), Rect::from_min_size(pos2(r.min.x + 10., y), vec2(PANEL - 20., 56.)), i, 0.6) { again = Some(i.clone()); } y += 56.; }
             }
             if let Some(n) = jump { self.jump(n); }
-            if let Some(i) = again { let context = self.now.context.0.clone(); self.play(Play { context, at: None, songs: vec![i.uri.clone()], first: Some(i), rest: vec![] }); }
+            if let Some(i) = again { let context = self.now.context.0.clone(); self.play(Play { context, at: None, songs: vec![i.uri.clone()], first: Some(i), ..Default::default() }); }
         }
         ui.set_clip_rect(clip);
         self.queue_at.max = (y - start + 30. - list.height()).max(0.);
@@ -399,6 +399,8 @@ impl App {
 
     // ---------- right click ----------
     pub fn right_click(&mut self, res: &egui::Response, i: &Item) { if res.secondary_clicked() { if let Some(p) = res.interact_pointer_pos() { self.menu = Some((p, i.clone(), self.frame)); } } }
+    /// The menu was just opened on this song: Play in it means the same as a click on the song.
+    pub fn menu_goes_on(&mut self, i: &Item, play: impl FnOnce() -> Play) { if let Some(at) = self.menu.as_ref().filter(|m| m.2 == self.frame && m.1.uri == i.uri && self.menu_play.as_ref().is_none_or(|p| p.0 != m.2)).map(|m| m.2) { self.menu_play = Some((at, play())); } }
     pub fn menu(&mut self, ui: &Ui, s: Rect) {
         let Some((at, i, born)) = self.menu.clone() else { return };
         let mut l: Vec<(Act, &str, String)> = vec![(Act::Play, "play", "Play".into())];
@@ -430,7 +432,7 @@ impl App {
             if res.clicked() {
                 done = true;
                 match act {
-                    Act::Play => self.play(if track { Play { songs: vec![i.uri.clone()], first: Some(i.clone()), ..Default::default() } } else { Play::all(&i) }),
+                    Act::Play => { let p = self.menu_play.take().filter(|p| p.0 == born).map(|p| p.1); self.play(p.unwrap_or_else(|| if track { Play::songs(&[i.clone()], 0) } else { Play::all(&i) })); }
                     Act::Shuffle => self.shuffled(Play::all(&i)),
                     Act::Next => self.enqueue(&i),
                     Act::Into => self.pick(Pick::Into(i.clone())),

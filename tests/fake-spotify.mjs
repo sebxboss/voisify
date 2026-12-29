@@ -53,7 +53,7 @@ export function fake(state = {}) {
     if (path === 'oembed' && /track\/t\d+$/.test(q.get('url'))) { const n = +q.get('url').match(/t(\d+)$/)[1]; return { title: { 8: 'BLOC 7', 9: 'HEI', 10: 'Sticla (feat. Doru Vek)', 11: 'Night Shift' }[n], thumbnail_url: `https://i.scdn.co/${n}-300` }; }
     if (path === 'oembed') { s.previews = (s.previews || 0) + 1; return s.noPreviews ? { status: 503, error: 'x' } : { title: 'Ready ' + s.previews, thumbnail_url: `https://i.scdn.co/${[0,1,2,3,4,5,6,7,8,9,10,11,100,101,102,103,104,105,106,107,108,109,110,111,200,201,202,203,204,205,206,207,208,209,210,211][s.previews % 36]}-300` }; }
     if (s.fail.all) return s.fail.all(s);
-    if (s.fail[`${method} ${path}`]) return s.fail[`${method} ${path}`](s);
+    { const f = s.fail[`${method} ${path}`]?.(s, body); if (f) return f; }
     if (s.late > 0 && method === 'PUT' && (path === 'me/player' || path === 'me/player/play')) { s.late--; return { status: 404, error: 'Device not found' }; }
     if (path === 'me/player/play') { if (!s.device && !q.get('device_id')) return { status: 404, error: 'NO_ACTIVE_DEVICE' }; s.playing = true; s.device = true; return null; }
     if (path === 'me/player' && method === 'PUT') return null;

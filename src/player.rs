@@ -186,7 +186,9 @@ pub fn repeat(v: &Value) -> u8 { match v.as_str() { Some("context") => 1, Some("
 fn quality(v: &Value) -> Option<String> {
     Some(match v["tier"].as_str()? { "lossless" => match v["source_bit_depth"].as_u64() { Some(b) => format!("Lossless, {b} bit"), None => "Lossless".into() }, "very_high" => "Very high".into(), "high" => "High".into(), "normal" => "Normal".into(), "low" => "Low".into(), _ => return None })
 }
-fn named(v: &Value) -> Option<(String, String)> { let u = v["uri"].as_str().filter(|u| !u.is_empty())?; Some((u.into(), v["decorations"]["identity"]["name"].as_str().unwrap_or("").into())) }
+/// Playlists and the like. What plays song by song gets addresses of other kinds, and those cannot be started again.
+pub fn is_list(uri: &str) -> bool { ["spotify:playlist:", "spotify:album:", "spotify:artist:", "spotify:show:"].iter().any(|k| uri.starts_with(k)) || uri.starts_with("spotify:user:") }
+fn named(v: &Value) -> Option<(String, String)> { let u = v["uri"].as_str().filter(|u| !u.is_empty())?; if !is_list(u) { return Some(Default::default()); } Some((u.into(), v["decorations"]["identity"]["name"].as_str().unwrap_or("").into())) }
 /// Soloist's description of a song.
 fn entity(v: &Value) -> Option<Item> {
     let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
