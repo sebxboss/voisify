@@ -14,13 +14,19 @@ Apple allows apps from outside the App Store only when they are signed with the 
 Apple ID [Apple sets these limits](https://developer.apple.com/support/compare-memberships/): **the app runs for 7 days, then it has to be signed again**, and at most 3 such apps fit on one iPhone.
 With a paid developer membership it lasts longer.
 
-1. Get `VOISIFY-iPhone-<version>.ipa` from the [latest release](https://github.com/sebxboss/voisify/releases/latest).
-2. Install AltServer on your PC and AltStore on your iPhone, as in [AltStore's own guide for Windows](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows). It asks for your Apple ID;
-   an extra one made just for this keeps your real one out of it.
-3. Open the `.ipa` in AltStore, or hold Shift, click AltServer's tray icon and choose *Sideload .ipa*.
-4. If the iPhone says that Developer Mode is needed: *Settings, Privacy & Security, Developer Mode*, switch it on and restart.
+Tapping the `.ipa` on the iPhone does nothing; it goes onto the phone from a PC, with [AltServer](https://altstore.io):
 
-AltStore signs the app again when AltServer runs on the PC and both are in the same Wi-Fi.
+1. On the PC, get `VOISIFY-iPhone-<version>.ipa` from the [latest release](https://github.com/sebxboss/voisify/releases/latest).
+2. Install [iTunes from the Microsoft Store](https://apps.microsoft.com/detail/9pb2mz1zmb1s), open it and sign in with your Apple ID.
+3. Download [AltServer](https://cdn.altstore.io/file/altstore/altinstaller.zip), unpack it and run `Setup.exe`. Then find AltServer in the Start menu and choose *Run as administrator*. It sits next to the clock.
+4. Connect the iPhone with a cable, unlock it and tap *Trust*.
+5. **Hold Shift** and click AltServer's icon next to the clock. Choose *Sideload .ipa*, your iPhone, and the file. Without Shift the entry says *Install AltStore* instead.
+   It asks for your Apple ID, because Apple signs the app for you; AltStore says it sends it to Apple only. An extra Apple ID made just for this keeps your real one out of it.
+6. On the iPhone: *Settings, General, Profiles & Device Management*, tap your Apple ID, then *Trust*.
+7. On the iPhone: *Settings, Privacy & Security, Developer Mode*, switch it on and restart.
+
+After 7 days do step 5 again, without deleting the app first. To have it renewed by itself, choose *Install AltStore* in step 5 and add the `.ipa` in AltStore on the iPhone: *My Apps*, **+**.
+AltStore then tries to renew it in the background while AltServer runs on the PC and both are in the same Wi-Fi. More in [AltStore's guide for Windows](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows).
 
 ## Connect
 
