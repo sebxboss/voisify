@@ -7,13 +7,14 @@ use std::{collections::HashMap, fs, sync::{Condvar, Mutex}, time::{Duration, Ins
 
 const REDIRECT: &str = "http://127.0.0.1:43127/callback"; // must match ADDR in login.rs
 const SCOPES: &str = "user-read-playback-state user-modify-playback-state user-read-currently-playing user-read-recently-played user-top-read \
-    user-library-read user-library-modify user-follow-read playlist-read-private playlist-read-collaborative";
+    user-library-read user-library-modify user-follow-read playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Error { pub status: u16, pub reason: String, pub text: String }
 impl Error {
     pub fn new(status: u16, reason: &str, text: impl Into<String>) -> Self { Error { status, reason: reason.into(), text: text.into() } }
     /// The sign-in is over; only a new one helps.
+    pub fn not_allowed(&self) -> bool { self.reason == "SCOPE" }
     pub fn signed_out(&self) -> bool { self.reason == "invalid_grant" }
     pub fn quota(&self) -> bool { self.reason == "QUOTA_EXCEEDED" }
 }
@@ -27,7 +28,8 @@ pub struct Item {
     pub kind: Kind, pub id: String, pub uri: String, pub name: String,
     pub artists: Vec<(String, String)>, // name, id
     pub images: Vec<(String, u32)>, pub album: (String, String), pub owner: String, pub owner_id: String,
-    pub ms: u32, pub date: String, pub total: Option<u32>, pub played: u64, pub at: u32,
+    pub ms: u32, pub date: String, pub total: Option<u32>, pub played: u64, pub at: u32, pub added: u64,
+    pub version: String, pub shared: bool, // of a playlist: changes with every change of its songs; whether friends may change it
 }
 impl Item {
     pub fn by(&self) -> String { self.artists.iter().map(|a| a.0.as_str()).collect::<Vec<_>>().join(", ") }
@@ -50,7 +52,7 @@ impl Item {
             kind, id: s(&v["id"]), uri: s(&v["uri"]), name: s(&v["name"]), artists, images: im,
             album: (s(&al["name"]), if v["album"].is_object() { s(&al["id"]) } else { String::new() }),
             owner: s(&v["owner"]["display_name"]), owner_id: s(&v["owner"]["id"]), ms: v["duration_ms"].as_u64().unwrap_or(0) as u32,
-            date: s(&v["release_date"]), total: v["items"]["total"].as_u64().or(v["tracks"]["total"].as_u64()).or(v["total_tracks"].as_u64()).map(|n| n as u32), played: 0, at: 0,
+            date: s(&v["release_date"]), total: v["items"]["total"].as_u64().or(v["tracks"]["total"].as_u64()).or(v["total_tracks"].as_u64()).map(|n| n as u32), played: 0, at: 0, added: 0, version: s(&v["snapshot_id"]), shared: v["collaborative"] == true,
         })
     }
 }
@@ -62,7 +64,11 @@ pub enum What {
     Playlist(String), Album(String), Artist(String), ArtistSongs(String, String), ArtistAlbums(String, &'static str), Search(String, u8),
 }
 #[derive(Default, Clone, Debug)]
-pub struct Page { pub head: Option<Item>, pub items: Vec<Item>, pub next: Option<u32>, pub total: Option<u32>, pub note: Option<String> } // note: why this may be out of date
+pub struct Page { pub head: Option<Item>, pub items: Vec<Item>, pub next: Option<u32>, pub total: Option<u32>, pub note: Option<String>, pub version: String, pub asked: bool }
+// note: why this may be out of date; version: which state of the list this is; asked: Spotify was asked for it just now
+/// A change to a playlist. Places are the ones Spotify counts, from 0.
+#[derive(Clone, Debug)]
+pub enum Edit { Move { from: u32, to: u32 }, Add(Item), Remove(String) }
 
 /// A song that was played here, where it came from, and when.
 #[derive(Clone, Default, Debug, serde::Serialize, serde::Deserialize)]
@@ -82,6 +88,7 @@ const GENRES: [(&str, &str); 9] = [("phonk", "37i9dQZF1DWWY64wDtewQt"), ("drum a
 
 thread_local! {
     static FRESH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; // the user asked for the newest state
+    static ASKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; // the last answer came from Spotify, not from memory
     static OLD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) }; // an answer came from memory because Spotify gave none
 }
 
@@ -105,6 +112,8 @@ pub struct Api {
     blocked: Mutex<HashMap<String, u64>>, // groups of requests Spotify does not answer for now, and until when
     asked: Mutex<std::collections::VecDeque<u64>>,
     pub heard: Mutex<Vec<Heard>>,
+    versions: Mutex<HashMap<String, String>>, // the state each open list was read in
+    scope: std::sync::atomic::AtomicU8, // may VOISIFY change playlists? 0: not known yet, 1: no, 2: yes
     api: String, embed: String,
     accounts: String,
 }
@@ -126,7 +135,7 @@ impl Api {
         // only builds for testing listen to this: a real one must never send a token anywhere but to Spotify
         let test = if cfg!(debug_assertions) { std::env::var("VOISIFY_TEST_SERVER").ok() } else { None };
         Api {
-            agent: agent(20), client_id: Mutex::new(client_id.into()), auth: Mutex::new(None), asked: Default::default(),
+            agent: agent(20), client_id: Mutex::new(client_id.into()), auth: Mutex::new(None), asked: Default::default(), versions: Default::default(), scope: Default::default(),
             blocked: Mutex::new(fs::read(store::dir().join("cache/blocked.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
             heard: Mutex::new(fs::read(store::dir().join("history.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()),
             api: test.clone().map_or("https://api.spotify.com/v1/".into(), |t| t + "/v1/"), embed: test.clone().map_or("https://open.spotify.com/oembed".into(), |t| t + "/v1/oembed"), accounts: test.map_or("https://accounts.spotify.com/".into(), |t| t + "/accounts/"),
@@ -148,6 +157,7 @@ impl Api {
             }));
         }
         if let Some(t) = v["refresh_token"].as_str() { os::secret_set(t).map_err(|e| Error::new(0, "", e))?; }
+        if let Some(s) = v["scope"].as_str() { self.scope.store(1 + s.contains("playlist-modify-private") as u8, std::sync::atomic::Ordering::Relaxed); }
         let a = v["access_token"].as_str().unwrap_or_default().to_string();
         let secs = v["expires_in"].as_u64().unwrap_or(3600).saturating_sub(60);
         *self.auth.lock().unwrap() = Some(Auth { access: a.clone(), until: Instant::now() + Duration::from_secs(secs) });
@@ -161,16 +171,29 @@ impl Api {
         self.token(&[("grant_type", "refresh_token"), ("refresh_token", &saved)])
     }
 
+    /// `Some(false)`: this sign-in is from before VOISIFY could change playlists.
+    pub fn may_edit(&self) -> Option<bool> { match self.scope.load(std::sync::atomic::Ordering::Relaxed) { 0 => None, n => Some(n == 2) } }
+    /// Asks for what the present sign-in lacks. Everything remembered stays, unless somebody else signs in: then that is who it is now.
+    pub fn allow(&self) -> Result<Option<Item>> {
+        let (id, was) = (self.client_id.lock().unwrap().clone(), self.me()?.id);
+        self.consent(&id)?;
+        if self.call("GET", "me", &[], None)?["id"] == was.as_str() { return Ok(None); }
+        self.forget();
+        self.me().map(Some)
+    }
     pub fn login(&self, client_id: &str) -> Result<Item> {
         *self.client_id.lock().unwrap() = client_id.into();
+        self.consent(client_id)?;
+        self.forget();
+        // Signing in works for any account; only a real request shows whether the key accepts it.
+        self.me().inspect_err(|_| self.logout())
+    }
+    fn consent(&self, client_id: &str) -> Result<()> {
         let (verifier, state) = (random(64), random(16));
         let challenge = B64.encode(Sha256::digest(verifier.as_bytes()));
         let url = format!("{}authorize?response_type=code&client_id={client_id}&scope={}&redirect_uri={}&state={state}&code_challenge_method=S256&code_challenge={challenge}&show_dialog=true", self.accounts, enc(SCOPES), enc(REDIRECT));
         let code = crate::login::wait_for_code(&url, &state).map_err(|e| Error::new(0, if e == "replaced" { "replaced" } else { "" }, e))?;
-        self.token(&[("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", REDIRECT), ("code_verifier", &verifier)])?;
-        self.forget();
-        // Signing in works for any account; only a real request shows whether the key accepts it.
-        self.me().inspect_err(|_| self.logout())
+        self.token(&[("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", REDIRECT), ("code_verifier", &verifier)]).map(|_| ())
     }
     pub fn logout(&self) { os::secret_clear(); *self.auth.lock().unwrap() = None; self.forget(); }
     fn forget(&self) { let _ = fs::remove_dir_all(store::dir().join("cache/api")); let _ = fs::remove_dir_all(store::dir().join("cache/found")); let _ = fs::remove_file(store::dir().join("history.json")); let _ = fs::remove_file(store::dir().join("cache/blocked.json")); self.blocked.lock().unwrap().clear(); self.heard.lock().unwrap().clear(); }
@@ -199,6 +222,7 @@ impl Api {
             let auth = format!("Bearer {access}");
             let r = match (method, &body) {
                 ("GET", _) => self.agent.get(&url).header("Authorization", auth).call(),
+                ("DELETE", Some(b)) => self.agent.delete(&url).header("Authorization", auth).force_send_body().send_json(b),
                 ("DELETE", _) => self.agent.delete(&url).header("Authorization", auth).call(),
                 ("POST", b) => self.agent.post(&url).header("Authorization", auth).send_json(b.clone().unwrap_or(Value::Null)),
                 (_, Some(b)) => self.agent.put(&url).header("Authorization", auth).send_json(b),
@@ -225,6 +249,7 @@ impl Api {
                 429 if attempt < 2 && wait.unwrap_or(2) <= 15 => { std::thread::sleep(Duration::from_secs(wait.unwrap_or(2 + attempt * 3))); continue; }
                 429 => Err(Error::new(429, "", "Spotify asked VOISIFY to slow down. Try again in a minute.")),
                 403 if text.contains("not be registered") || text.contains("not registered") => Err(Error::new(403, "NOT_REGISTERED", "This Spotify account is not allowed to use this key. Sign in with the account that made the key, or have its owner add your email under User Management in the dashboard.")),
+                403 if said.to_lowercase().contains("scope") => { self.scope.store(1, std::sync::atomic::Ordering::Relaxed); Err(Error::new(403, "SCOPE", "Spotify has not allowed VOISIFY to change playlists yet.")) }
                 _ => Err(Error::new(status, reason, if !said.is_empty() { said.to_string() } else if v.is_null() && !text.trim().is_empty() && text.len() < 200 { text.trim().into() } else { format!("Spotify error {status}") })),
             };
         }
@@ -232,15 +257,19 @@ impl Api {
     }
     /// Answers are kept on the disk, not in memory. One that is too old is still better than none: when Spotify refuses or cannot be
     /// reached, it is used again, and the page says so.
-    fn read(&self, path: &str, query: &[(&str, String)], minutes: u64) -> Result<Value> {
-        let key = format!("{path} {query:?}");
-        let file = store::dir().join("cache/api").join(B64.encode(&Sha256::digest(key.as_bytes())[..12]));
+    fn read(&self, path: &str, query: &[(&str, String)], minutes: u64) -> Result<Value> { self.read_as(path, query, minutes, "") }
+    /// `version`: remembered apart from other states of the same list.
+    fn read_as(&self, path: &str, query: &[(&str, String)], minutes: u64, version: &str) -> Result<Value> {
+        let key = format!("{path} {query:?}{version}");
+        let file = kept_in(&key);
+        ASKED.set(false);
         let _turn = Turn::wait(key);
         let old = fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
         let fresh = FRESH.with(|f| f.get());
         if let Some(v) = &old { if v["at"].as_u64().unwrap_or(0) + minutes * 60 > now() && !fresh { return Ok(old.unwrap()["data"].take()); } }
         match self.call("GET", path, query, None) {
             Ok(mut v) => {
+                ASKED.set(true);
                 slim(&mut v);
                 let _ = fs::create_dir_all(file.parent().unwrap());
                 let whole = serde_json::json!({ "at": now(), "data": v });
@@ -266,17 +295,17 @@ impl Api {
         Ok(Item { kind: Kind::Artist, id: v["id"].as_str().unwrap_or("").into(), name: v["display_name"].as_str().unwrap_or("").into(), images: v["images"].as_array().into_iter().flatten().map(|i| (i["url"].as_str().unwrap_or("").into(), i["width"].as_u64().unwrap_or(300) as u32)).collect(), ..Default::default() })
     }
     pub fn track(&self, id: &str) -> Result<Item> { Item::parse(&self.read(&format!("tracks/{id}"), &[], 60 * DAY)?).ok_or_else(|| Error::new(404, "", "Spotify does not know this song.")) }
-    fn all(&self, path: &str, max: u32) -> Result<Vec<Value>> {
+    fn all(&self, path: &str, max: u32, minutes: u64) -> Result<Vec<Value>> {
         let (mut out, mut at) = (vec![], 0);
         while at < max {
-            let p = self.read(path, &[("limit", "50".into()), ("offset", at.to_string())], 12 * 60)?;
+            let p = self.read(path, &[("limit", "50".into()), ("offset", at.to_string())], minutes)?;
             out.extend(p["items"].as_array().into_iter().flatten().filter(|v| !v.is_null()).cloned());
             if p["next"].is_null() { break; }
             at += 50;
         }
         Ok(out)
     }
-    fn playlists(&self) -> Result<Vec<Item>> { Ok(self.all("me/playlists", 200)?.iter().filter_map(Item::parse).collect()) }
+    fn playlists(&self) -> Result<Vec<Item>> { Ok(self.all("me/playlists", 200, 15)?.iter().filter_map(Item::parse).collect()) }
     /// What was played last: here, as VOISIFY itself knows, and on other devices, as Spotify tells every few hours.
     fn recent(&self) -> Result<Vec<(Item, String)>> {
         let mut l: Vec<(Item, String)> = self.heard.lock().unwrap().iter().map(|h| (Item { played: h.at, ..h.song.clone() }, h.context.clone())).collect();
@@ -424,11 +453,39 @@ impl Api {
         Ok(["tracks", "artists", "albums", "playlists"].iter().flat_map(|k| items(&v[*k]["items"])).collect())
     }
 
-    /// `fresh`: do not be content with what is remembered.
-    pub fn load(&self, what: &What, from: u32, fresh: bool) -> Result<Page> {
+    /// What Spotify says about a playlist without its songs: small enough to be asked every minute.
+    fn head(&self, id: &str, minutes: u64) -> Result<Value> {
+        let path = format!("playlists/{id}");
+        let v = self.read(&path, &HEAD.map(|h| (h.0, h.1.to_string())), minutes)?;
+        if v["type"].is_string() && v["snapshot_id"].is_string() { Ok(v) } else { self.read(&path, &[], minutes) }
+    }
+    fn newest_liked(&self, minutes: u64) -> Result<Value> { self.read("me/tracks", &[("limit", "50".into()), ("offset", "0".into())], minutes) }
+    /// Asks Spotify which state a list is in now.
+    pub fn version(&self, what: &What) -> Result<String> {
+        Ok(match what { What::Playlist(id) => self.head(id, 0)?["snapshot_id"].as_str().unwrap_or("").into(), What::Liked => state(&self.newest_liked(0)?), _ => String::new() })
+    }
+    /// Changes a playlist and returns the state it is in then. `version`: the state the places in `e` were counted in.
+    pub fn edit(&self, id: &str, e: &Edit, version: &str) -> Result<String> {
+        let (method, mut body) = match e {
+            Edit::Move { from, to } => ("PUT", serde_json::json!({ "range_start": from, "insert_before": to, "range_length": 1 })),
+            Edit::Add(i) => ("POST", serde_json::json!({ "uris": [i.uri] })),
+            Edit::Remove(uri) => ("DELETE", serde_json::json!({ "items": [{ "uri": uri }] })),
+        };
+        if !version.is_empty() && method != "POST" { body["snapshot_id"] = version.into(); }
+        let v = self.call(method, &format!("playlists/{id}/items"), &[], Some(body)).map_err(|e| if e.status == 403 && !e.not_allowed() { Error::new(403, "", "Spotify does not let you change this playlist.") } else { e })?;
+        let new = v["snapshot_id"].as_str().unwrap_or("").to_string();
+        let _ = fs::remove_file(kept_in(&format!("playlists/{id} {:?}", HEAD.map(|h| (h.0, h.1.to_string())))));
+        self.versions.lock().unwrap().insert(id.into(), new.clone());
+        Ok(new)
+    }
+    /// `fresh`: do not be content with what is remembered. `upto`: as many songs as were there before, so that nobody loses their place.
+    pub fn load(&self, what: &What, from: u32, fresh: bool, upto: usize) -> Result<Page> {
         FRESH.with(|f| f.set(fresh));
         OLD.with(|o| *o.borrow_mut() = None);
-        let r = self.page(what, from);
+        let mut r = self.page(what, from);
+        if let (0, What::Playlist(_) | What::Liked, Ok(p)) = (from, what, &mut r) {
+            while let (Some(n), true) = (p.next, p.items.len() < upto) { let Ok(more) = self.page(what, n) else { break }; p.items.extend(more.items); p.next = more.next; }
+        }
         FRESH.with(|f| f.set(false));
         r.map(|p| Page { note: OLD.with(|o| o.borrow_mut().take()).or(p.note), ..p })
     }
@@ -436,7 +493,7 @@ impl Api {
         let list = |items| Page { items, ..Default::default() };
         let part = |v: &Value, items: Vec<Item>, from: u32| {
             let n = v["items"].as_array().map_or(0, |a| a.len()) as u32; // songs Spotify has removed come back empty but still count
-            Page { items, next: (!v["next"].is_null() && n > 0).then_some(from + n), total: v["total"].as_u64().map(|n| n as u32), head: None, note: None }
+            Page { items, next: (!v["next"].is_null() && n > 0).then_some(from + n), total: v["total"].as_u64().map(|n| n as u32), ..Default::default() }
         };
         let fifty = [("limit", "50".to_string()), ("offset", from.to_string())];
         Ok(match what {
@@ -480,13 +537,19 @@ impl Api {
             What::New => list(self.find("tag:new", "album", 10)?),
             What::Hidden => list(self.find(&format!("tag:hipster year:{}", 1970 + now() / 31_556_952), "album", 10)?),
             What::Playlists => list(self.playlists()?),
-            What::Albums => list(self.all("me/albums", 300)?.iter().filter_map(|v| Item::parse(&v["album"])).collect()),
+            What::Albums => list(self.all("me/albums", 300, 12 * 60)?.iter().filter_map(|v| Item::parse(&v["album"])).collect()),
             What::Artists => list(items(&self.read("me/following", &[("type", "artist".into()), ("limit", "50".into())], DAY)?["artists"]["items"])),
-            What::Liked => { let v = self.read("me/tracks", &fifty, 60)?; part(&v, numbered(&v, from), from) }
+            What::Liked => {
+                let (v, version, asked) = if from == 0 { let v = self.newest_liked(10)?; let s = state(&v); self.versions.lock().unwrap().insert("liked".into(), s.clone()); (v, s, ASKED.get()) }
+                    else { let s = self.versions.lock().unwrap().get("liked").cloned().unwrap_or_default(); (self.read_as("me/tracks", &fifty, DAY, &s)?, s, false) };
+                Page { version, asked, ..part(&v, numbered(&v, from), from) }
+            }
             What::Playlist(id) => {
-                let head = if from == 0 { Item::parse(&self.read(&format!("playlists/{id}"), &[], 12 * 60)?) } else { None };
-                match self.read(&format!("playlists/{id}/items"), &fifty, 12 * 60) {
-                    Ok(v) => Page { head, ..part(&v, numbered(&v, from), from) },
+                let head = if from == 0 { Item::parse(&self.head(id, 10)?) } else { None };
+                let asked = ASKED.get() && from == 0;
+                let version = { let mut l = self.versions.lock().unwrap(); if let Some(h) = &head { l.insert(id.clone(), h.version.clone()); } l.get(id).cloned().unwrap_or_default() };
+                match self.read_as(&format!("playlists/{id}/items"), &fifty, if version.is_empty() { 60 } else { 14 * DAY }, &version) {
+                    Ok(v) => Page { head, version, asked, ..part(&v, numbered(&v, from), from) },
                     Err(e) if head.is_some() && (e.quota() || e.reason == "offline" || e.status == 429 || e.status >= 500) => { OLD.with(|o| *o.borrow_mut() = Some(e.text)); Page { head, ..Default::default() } } // later
                     Err(_) if head.is_some() => Page { head, total: Some(u32::MAX), ..Default::default() }, // playable, but not listed for other apps
                     Err(e) => return Err(e),
@@ -514,6 +577,30 @@ impl Api {
     }
 }
 const DAY: u64 = 1440; // minutes
+const HEAD: [(&str, &str); 1] = [("fields", "type,id,uri,name,images,owner(id,display_name),collaborative,snapshot_id,items(total),tracks(total)")];
+fn kept_in(key: &str) -> std::path::PathBuf { store::dir().join("cache/api").join(B64.encode(&Sha256::digest(key.as_bytes())[..12])) }
+/// Liked Songs have no version of their own; a new song or one less shows in these two.
+fn state(v: &Value) -> String { format!("{} {}", v["total"], v["items"][0]["added_at"]) }
+/// The same change on the screen, before Spotify has answered.
+pub fn change(p: &mut Page, e: &Edit) {
+    match e {
+        Edit::Move { from, to } => {
+            let (f, t) = (*from, *to);
+            for i in &mut p.items { i.at = if i.at == f { if t > f { t - 1 } else { t } } else if f < i.at && i.at < t { i.at - 1 } else if t <= i.at && i.at < f { i.at + 1 } else { i.at }; }
+            p.items.sort_by_key(|i| i.at);
+        }
+        Edit::Remove(uri) => {
+            let gone: Vec<u32> = p.items.iter().filter(|i| i.uri == *uri).map(|i| i.at).collect();
+            p.items.retain(|i| i.uri != *uri);
+            for i in &mut p.items { i.at -= gone.iter().filter(|g| **g < i.at).count() as u32; }
+            let n = gone.len() as u32;
+            p.next = p.next.map(|x| x.saturating_sub(n));
+            p.total = p.total.map(|x| x.saturating_sub(n));
+            if let Some(h) = &mut p.head { h.total = h.total.map(|x| x.saturating_sub(n)); }
+        }
+        Edit::Add(_) => {} // the list is read again: only Spotify knows its end
+    }
+}
 fn quota(until: u64) -> Error { Error::new(429, "QUOTA_EXCEEDED", format!("Spotify has had enough questions of this kind from your key and answers again {}. Music plays as always.", clock(until))) }
 /// The same song can be on Spotify more than once; one of them is enough.
 fn once(i: &Item) -> (Kind, String) { (i.kind, if i.kind == Kind::Track { crate::find::plain(&format!("{}{}", i.artists.first().map_or("", |a| &a.0), crate::lyrics::bare(&i.name))) } else { i.uri.clone() }) }
@@ -562,8 +649,25 @@ fn numbered(v: &Value, from: u32) -> Vec<Item> {
         // `item` is the current name of the field, `track` the old one; albums list their songs directly
         let mut t = Item::parse(&e["item"]).or_else(|| Item::parse(&e["track"])).or_else(|| Item::parse(e))?;
         t.at = from + i as u32;
+        t.added = seconds(e["added_at"].as_str().unwrap_or(""));
         Some(t)
     }).collect()
+}
+/// Ways to sort the songs of a list; the first is the order the list has on Spotify.
+pub const SORTS: [&str; 6] = ["List order", "Title", "Artist", "Album", "Added", "Length"];
+/// The places of the songs in the order of `SORTS[by]`. Equal ones stay as they are in the list.
+pub fn order(items: &[Item], by: u8, down: bool) -> Vec<u32> {
+    let word = |s: &str| {
+        let all: String = s.chars().flat_map(char::to_lowercase).map(|c| match c { 'à'..='å' | 'ā' | 'ă' | 'ą' => 'a', 'ç' | 'ć' | 'č' => 'c', 'è'..='ë' | 'ē' | 'ę' | 'ě' => 'e', 'ğ' => 'g', 'ì'..='ï' | 'ī' | 'ı' => 'i', 'ł' => 'l', 'ñ' | 'ń' | 'ň' => 'n', 'ò'..='ö' | 'ø' | 'ő' => 'o', 'ř' => 'r', 'ś' | 'ş' | 'š' | 'ș' => 's', 'ţ' | 'ț' | 'ť' => 't', 'ù'..='ü' | 'ū' | 'ů' | 'ű' => 'u', 'ý' | 'ÿ' => 'y', 'ź' | 'ż' | 'ž' => 'z', c => c }).collect();
+        let bare = all.trim_start_matches(|c: char| !c.is_alphanumeric()); // “Song” belongs to S
+        if bare.is_empty() { all } else { bare.to_string() }
+    };
+    let mut v: Vec<(String, u64, u32)> = items.iter().enumerate().map(|(n, i)| {
+        let (w, x) = match by { 1 => (word(&i.name), 0), 2 => (word(i.artists.first().map_or("", |a| &a.0)), 0), 3 => (word(&i.album.0), 0), 4 => (String::new(), i.added), 5 => (String::new(), i.ms as u64), _ => (String::new(), n as u64) };
+        (w, x, n as u32)
+    }).collect();
+    v.sort_by(|a, b| { let o = (&a.0, a.1).cmp(&(&b.0, b.1)); if down { o.reverse() } else { o } });
+    v.into_iter().map(|x| x.2).collect()
 }
 fn unique(v: impl Iterator<Item = Item>, max: usize) -> Vec<Item> { let mut seen = std::collections::HashSet::new(); v.filter(|i| seen.insert(i.uri.clone())).take(max).collect() }
 /// "2026-12-26T20:48:32.652Z" as Unix seconds.
@@ -579,6 +683,27 @@ pub fn ago(then: u64) -> String {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn changing() {
+        use super::*;
+        // place 2 is a song Spotify has removed: it is not shown but counts
+        let page = || Page { items: [0, 1, 3, 4, 5].map(|n| Item { uri: ["a", "b", "x", "c", "a", "d"][n].into(), at: n as u32, ..Default::default() }).to_vec(), total: Some(9), next: Some(6), ..Default::default() };
+        let after = |e: Edit| { let mut p = page(); change(&mut p, &e); (p.items.iter().map(|i| format!("{}{}", i.uri, i.at)).collect::<Vec<_>>().join(" "), p.total, p.next) };
+        assert_eq!(after(Edit::Move { from: 0, to: 4 }).0, "b0 c2 a3 a4 d5");
+        assert_eq!(after(Edit::Move { from: 5, to: 0 }).0, "d0 a1 b2 c4 a5");
+        assert_eq!(after(Edit::Move { from: 1, to: 6 }).0, "a0 c2 a3 d4 b5");
+        assert_eq!(after(Edit::Remove("a".into())), ("b0 c2 d3".into(), Some(7), Some(4)));
+    }
+    #[test]
+    fn sorting() {
+        use super::*;
+        let i = |name: &str, by: &str, added, ms| Item { name: name.into(), artists: vec![(by.into(), String::new())], added, ms, ..Default::default() };
+        let l = [i("Zorile", "Șuie", 30, 5), i("“Ăsta”", "Tei", 10, 9), i("asta 2", "sub", 20, 5), i("+", "Abba", 0, 1)];
+        assert_eq!([0, 1, 2, 3, 4, 5].map(|by| order(&l, by, false)), [vec![0, 1, 2, 3], vec![3, 2, 1, 0], vec![3, 2, 0, 1], vec![0, 1, 2, 3], vec![3, 1, 2, 0], vec![3, 0, 2, 1]]);
+        assert_eq!(order(&l, 5, true), [1, 0, 2, 3], "equal ones keep the order of the list");
+        let v = serde_json::json!({ "items": [{ "added_at": "2026-12-26T20:48:32Z", "item": { "type": "track", "name": "x" } }] });
+        assert_eq!(numbered(&v, 7).iter().map(|t| (t.at, ago(t.added).is_empty(), t.added)).next(), Some((7, false, 1_798_318_112)));
+    }
     #[test]
     fn ready_and_most() {
         let mut ids: Vec<&str> = super::READY.iter().flat_map(|r| r.1.iter().map(|x| x.1)).collect();

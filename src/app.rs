@@ -1,5 +1,5 @@
 //! State and everything that happens. How it looks is in ui.rs and pages.rs.
-use crate::{color::{self, Accent, Pal, PURPLE}, engine::{self, Engine, Status}, images::{self, Cover, Look, Shape}, os, os_sound::{Sound, State, Wish}, player::Player, spotify::{Api, Error, Item, Kind, Page, What}, store::{Pin, Settings, Tone}};
+use crate::{color::{self, Accent, Pal, PURPLE}, engine::{self, Engine, Status}, images::{self, Cover, Look, Shape}, os, os_sound::{Sound, State, Wish}, player::Player, spotify::{Api, Edit, Error, Item, Kind, Page, What}, store::{Pin, Settings, Tone}};
 use egui::{Color32, Context, TextureHandle};
 use serde_json::{json, Value};
 use std::{collections::HashMap, rc::Rc, sync::{atomic::{AtomicU64, Ordering::SeqCst}, mpsc::{channel, Receiver, Sender}, Arc, Mutex}, time::{Duration, Instant}};
@@ -23,6 +23,8 @@ pub struct Play { pub context: String, pub at: Option<u32>, pub songs: Vec<Strin
 impl Play {
     pub fn all(i: &Item) -> Self { Play { context: i.uri.clone(), ..Default::default() } }
     pub fn songs(items: &[Item], from: usize) -> Self { Play { songs: items.iter().skip(from).take(100).map(|t| t.uri.clone()).collect(), first: items.get(from).cloned(), rest: items.iter().skip(from + 1).take(10).cloned().collect(), ..Default::default() } }
+    /// The songs from place `n` of a sorted list on.
+    pub fn sorted(items: &[Item], order: &[u32], n: usize) -> Self { Play::songs(&order.iter().skip(n).take(100).map(|o| items[*o as usize].clone()).collect::<Vec<_>>(), 0) }
     pub fn within(context: &str, items: &[Item], n: usize) -> Self { Play { context: context.into(), at: Some(items[n].at), ..Play::songs(items, n) } }
 }
 /// A start that has not been heard yet. The first route is Spotify's servers (they know lists and places in them), the second the player itself.
@@ -31,12 +33,19 @@ struct Start { play: Play, ms: f64, second: bool, sent: Option<Instant>, old: Op
 struct Own { songs: Vec<String>, at: usize, queued: bool }
 
 #[derive(Default)]
-pub struct Slot { pub page: Rc<Page>, pub busy: bool, pub error: Option<String>, pub at: Option<Instant>, pub seen: Option<Instant> }
+pub struct Slot { pub page: Rc<Page>, pub busy: bool, pub error: Option<String>, pub at: Option<Instant>, pub seen: Option<Instant>, checked: Option<Instant>, turn: u32 }
+// checked: when Spotify was last asked whether this changed; turn: goes up with every change made here, so that an answer from before it is not used
+/// A song of a playlist on its way to another place.
+#[derive(Clone)]
+pub struct Drag { pub what: What, pub from: usize, pub uri: String, pub grab: f32, pub born: u64 }
+/// What Ctrl+K's box is open for: a list for a song, or songs for a list.
+#[derive(Clone)]
+pub enum Pick { Into(Item), From(Item) }
 #[derive(Clone, Copy, Default)]
 pub struct Scroll { pub at: f32, pub to: f32, pub max: f32 }
 impl Scroll { pub fn go(&mut self, to: f32) { self.to = to.clamp(0., self.max); } }
 struct Art { tex: Option<TextureHandle>, bytes: usize, seen: u64 }
-pub struct Search { pub text: String, pub at: usize, pub sent: String, pub when: Option<Instant>, pub enter: bool }
+pub struct Search { pub text: String, pub at: usize, pub sent: String, pub when: Option<Instant>, pub enter: bool, pub pick: Option<Pick>, pub added: Vec<String> }
 #[derive(Clone, Copy)]
 pub enum Win { Drag, Minimize, Maximize, Close, Zoom, Small, Full(bool) }
 /// Where the cover of the song was drawn, how round, and its picture.
@@ -62,7 +71,8 @@ pub struct App {
     pub slots: HashMap<What, Slot>, arts: HashMap<(String, u32, u32, Shape), Art>, pub icons: HashMap<(usize, u32), TextureHandle>, pub frame: u64,
     pub now: Now, pub player: Player, remote: Option<Now>, look_at: Option<Instant>, check_at: Option<Instant>, clicks: Arc<AtomicU64>, device: Arc<Mutex<Option<String>>>, pending: Option<(Play, f64)>, start: Option<Start>, own: Option<Own>, last: Option<(Play, f64)>, claimed: bool, volume_at: Option<Instant>, volume_sent: Option<u8>, pub mute: Option<u16>, pub sound: Sound, pub eq_open: bool, pub eq_rect: Option<egui::Rect>, pub volume_seen: Option<Instant>, tints: HashMap<String, Accent>,
     cover_for: String, pub cover: Option<Cover>, accent: (Accent, Accent, Instant), pub pal: Pal, art_on: bool,
-    pub gaming: bool, by_game: bool, pub toast: Option<(String, Instant)>, pub me: Option<Item>, pub tab: usize, pub filter: String,
+    pub gaming: bool, by_game: bool, pub toast: Option<(String, Instant)>, pub me: Option<Item>, pub tab: usize, pub filter: String, pub sorted: Option<(What, (u8, bool), usize, Option<Instant>, Rc<Vec<u32>>)>,
+    pub drag: Option<Drag>, edits: std::collections::VecDeque<(Item, Edit)>, editing: bool, wish: Option<(Item, Edit)>, back_at: Option<Instant>,
     pub find: Search, pub palette: Option<Search>, pub login_id: String, pub login_error: String, pub login_wait: bool, pub key: String, pub hold: Option<(egui::Id, f32)>,
     asked: std::collections::HashSet<String>, likes: HashMap<String, bool>, known: HashMap<String, Item>, looked: Option<Instant>, pub wins: Vec<Win>, pub maximized: bool, pub focus: Option<egui::Id>, pub visible: bool, pub spare: usize, pub hero_end: f32, pub key_hint: bool, wishes: bool,
     rested: bool, since: Option<Instant>, tell_at: Option<(Instant, u64)>, rest_at: Option<Instant>,
@@ -91,7 +101,7 @@ impl App {
             view: View::Home, trail: vec![], scroll: Scroll::default(), tracks: HashMap::new(), slots: HashMap::new(), arts: HashMap::new(), icons: HashMap::new(), frame: 0,
             now: Now::blank(), remote: None, look_at: None, check_at: None, clicks: Default::default(), device: Default::default(), pending: None, start: None, own: None, last: None, claimed: false, volume_at: None, mute: None,
             cover_for: String::new(), cover: None, accent: (own, own, Instant::now()), pal: Pal::new(own, false), art_on: false,
-            gaming: false, by_game: false, toast: None, me: None, tab: 0, filter: String::new(), find: Search::new(), palette: None, login_error: String::new(), login_wait: false, key: String::new(), hold: None,
+            gaming: false, by_game: false, toast: None, me: None, tab: 0, filter: String::new(), sorted: None, drag: None, edits: Default::default(), editing: false, wish: None, back_at: None, find: Search::new(), palette: None, login_error: String::new(), login_wait: false, key: String::new(), hold: None,
             asked: Default::default(), known: HashMap::new(), looked: None, wins: vec![], maximized: false, focus: None, visible: true, spare: 0, hero_end: 250., key_hint: false, wishes: false,
             rested: false, since: None, tell_at: None, rest_at: None, devices: vec![], devices_open: false, devices_said: None, devices_at: None, words: None, words_at: Scroll::default(), words_free: None, big_words: false,
             side: Default::default(), queue: false, queue_at: Scroll::default(), menu: None, small: false, face: None, flight: None, focused: true, entered: Instant::now(), section: 0, sleep: None, mixing: None, mix_shuffle: false,
@@ -153,7 +163,7 @@ impl App {
     pub fn enter(&mut self) {
         self.view = View::Home; self.trail.clear(); self.scroll = Scroll::default(); self.claimed = false;
         self.start_engine();
-        self.job(|api| { let r = api.load(&What::Me, 0, false); Box::new(move |a| match r { Ok(p) => a.me = p.items.into_iter().next(), Err(e) => a.failed(&e) }) });
+        self.job(|api| { let r = api.load(&What::Me, 0, false, 0); Box::new(move |a| match r { Ok(p) => a.me = p.items.into_iter().next(), Err(e) => a.failed(&e) }) });
         self.look_at = Some(Instant::now());
     }
     pub fn start_engine(&mut self) { self.engine.order(engine::Order::Start(engine::Options { volume: self.set.volume, normalize: self.set.normalize.clone(), exclusive: self.set.exclusive })); }
@@ -236,20 +246,89 @@ impl App {
         } else if s.error.is_some() { return; }
         self.fetch(what, n, false);
     }
+    /// Notices what was changed in the Spotify app or by friends: asked when a list is opened, when somebody comes back to VOISIFY, and
+    /// every minute while it is on the screen.
+    pub fn watch(&mut self, ui: &egui::Ui, what: &What) {
+        if !self.visible || self.saving() || self.drag.is_some() || !self.edits.is_empty() { return; }
+        let new = [Some(self.entered), self.back_at].into_iter().flatten().max();
+        let Some(s) = self.slots.get_mut(what).filter(|s| !s.busy && s.at.is_some()) else { return };
+        let since = s.checked.map_or(Duration::MAX, |t| t.elapsed());
+        let every = if new > s.checked { engine::beat() } else { engine::beat() * 6 };
+        if since < every { ui.ctx().request_repaint_after(every - since); return; }
+        s.checked = Some(Instant::now());
+        let (w, turn) = (what.clone(), s.turn);
+        self.job(move |api| { let r = api.version(&w); Box::new(move |a| {
+            if let Err(e) = &r { a.failed(e); }
+            let Some(s) = a.slots.get(&w).filter(|s| s.turn == turn && !s.busy) else { return };
+            if r.is_ok_and(|v| !v.is_empty() && v != s.page.version) { a.fetch(&w, 0, false); }
+        }) });
+    }
+    /// Playlists of the user's own and those friends share for changing.
+    pub fn may_change(&self, list: &Item) -> bool { list.kind == Kind::Playlist && (list.shared || self.me.as_ref().is_some_and(|m| !m.id.is_empty() && m.id == list.owner_id)) }
+    /// Changes a playlist: on the screen at once, at Spotify one change after the other, because each counts from the one before.
+    pub fn edit(&mut self, list: &Item, e: Edit) {
+        if self.api.may_edit() == Some(false) { return self.allow(list, e); }
+        if let Some(s) = self.slots.get_mut(&What::Playlist(list.id.clone())) { s.turn += 1; crate::spotify::change(Rc::make_mut(&mut s.page), &e); s.at = Some(Instant::now()); }
+        self.edits.push_back((list.clone(), e));
+        self.send_edit();
+    }
+    fn send_edit(&mut self) {
+        if self.editing { return; }
+        let Some((list, e)) = self.edits.front().cloned() else { return };
+        self.editing = true;
+        let what = What::Playlist(list.id.clone());
+        let version = self.slots.get(&what).map_or(String::new(), |s| s.page.version.clone());
+        self.job(move |api| { let r = api.edit(&list.id, &e, &version); Box::new(move |a| {
+            a.editing = false;
+            a.edits.pop_front();
+            match r {
+                Ok(v) => {
+                    if let Some(s) = a.slots.get_mut(&what) { Rc::make_mut(&mut s.page).version = v; s.checked = Some(Instant::now()); }
+                    match &e {
+                        Edit::Add(i) => a.say(format!("{} is in {} now", i.name, list.name)),
+                        Edit::Remove(_) => a.say(format!("Taken out of {}", list.name)),
+                        Edit::Move { .. } => {}
+                    }
+                    if !matches!(e, Edit::Move { .. }) && a.edits.is_empty() && a.slots.get(&what).is_some_and(|s| s.at.is_some()) { a.fetch(&what, 0, false); }
+                }
+                Err(err) => {
+                    a.edits.retain(|x| x.0.id != list.id); // they were counted from a state that never came to be
+                    if a.slots.contains_key(&what) { a.renew(&what); }
+                    if err.not_allowed() { a.allow(&list, e); } else { a.failed(&err); a.say(format!("{} was not changed. {}", list.name, err.text)); }
+                }
+            }
+            a.send_edit();
+        }) });
+    }
+    /// Sign-ins from before VOISIFY could change playlists lack the permission. Spotify asks for it once, then the change is made.
+    fn allow(&mut self, list: &Item, e: Edit) {
+        self.wish = Some((list.clone(), e));
+        self.say("Spotify asks once whether VOISIFY may change your playlists. Press Agree in your browser, the rest happens by itself.");
+        self.aside(|api| { let r = api.allow(); Box::new(move |a| match r {
+            Ok(None) => if let Some((l, e)) = a.wish.take() { a.edit(&l, e); },
+            Ok(Some(me)) => { a.wish = None; a.me = Some(me); a.slots.clear(); a.enter(); }
+            Err(e) if e.reason == "replaced" => {}
+            Err(e) => { a.wish = None; a.failed(&e); a.say(e.text); }
+        }) });
+    }
     /// Asks Spotify again, whatever is remembered.
     pub fn renew(&mut self, what: &What) { if !self.slots.get(what).is_some_and(|s| s.busy) { self.fetch(what, 0, true); } }
     fn fetch(&mut self, what: &What, from: u32, fresh: bool) {
+        if self.edits.iter().any(|e| matches!(what, What::Playlist(id) if *id == e.0.id)) { return; } // what comes back now would be older than the screen
         self.slots.entry(what.clone()).or_default().busy = true;
+        let s = &self.slots[what];
+        let (upto, turn) = (if from == 0 { s.page.items.len() } else { 0 }, s.turn);
         let (w, long) = (what.clone(), from > 0 && matches!(what, What::Search(..)));
         let f = move |api: &Api| -> Then {
-            let r = api.load(&w, from, fresh);
+            let r = api.load(&w, from, fresh, upto);
             Box::new(move |a| {
                 if let Err(e) = &r { a.failed(e); if fresh { a.say(e.text.clone()); } }
                 if let (What::Liked, Ok(p)) = (&w, &r) { for i in &p.items { a.likes.insert(i.uri.clone(), true); } } // no need to ask about these
                 let s = a.slots.entry(w).or_default();
                 s.busy = false; s.at = Some(Instant::now());
                 match r {
-                    Ok(p) if from == 0 => { s.page = Rc::new(p); s.error = None; }
+                    Ok(_) if s.turn != turn => s.checked = None,
+                    Ok(p) if from == 0 => { if p.asked { s.checked = s.at; } s.page = Rc::new(p); s.error = None; }
                     Ok(p) => { let m = Rc::make_mut(&mut s.page); m.items.extend(p.items); m.next = p.next; if p.note.is_some() { m.note = p.note; } }
                     Err(e) => s.error = Some(e.text),
                 }
@@ -617,7 +696,7 @@ impl App {
     pub fn resume(&mut self) {
         if let Some(r) = self.remote.take() { let p = Play { context: r.context.0.clone(), at: None, songs: vec![r.item.uri.clone()], first: Some(r.item.clone()), rest: vec![] }; self.begin(p, r.ms()); return; }
         if self.player.item.is_some() || self.last.is_some() { self.go_on(); return; }
-        self.job(|api| { let r = api.load(&What::Recent, 0, false); Box::new(move |a| match r { Ok(p) if !p.items.is_empty() => a.play(Play::songs(&p.items, 0)), Ok(_) => a.say("Pick something to play first."), Err(e) => { a.failed(&e); a.say(e.text); } }) });
+        self.job(|api| { let r = api.load(&What::Recent, 0, false, 0); Box::new(move |a| match r { Ok(p) if !p.items.is_empty() => a.play(Play::songs(&p.items, 0)), Ok(_) => a.say("Pick something to play first."), Err(e) => { a.failed(&e); a.say(e.text); } }) });
     }
     fn on_remote(&mut self, method: &'static str, path: &str, q: Vec<(&'static str, String)>) {
         let path = format!("me/player/{path}");
@@ -845,6 +924,7 @@ impl App {
     }
     pub fn focus(&mut self, on: bool) {
         self.focused = on;
+        if on { self.back_at = Some(Instant::now()); }
         if on && !self.player.active && self.looked.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) { self.look_at = Some(Instant::now()); }
         if self.gaming { os::efficiency_mode(self.saving()); } if !on { self.rest_at = Some(Instant::now() + Duration::from_secs(if self.gaming { 1 } else { 20 })); } }
     pub fn fullscreen(&mut self, on: bool) { if self.set.auto_gaming && (if on { !self.gaming } else { self.by_game }) { self.gaming(on, true); } }
@@ -855,5 +935,5 @@ impl App {
     pub fn report(&self) -> String { format!("VOISIFY {} {}\nrequests in the last hour: {}, refused until: {}\nplayer: {:?}\nlast network error: {}\n{}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, self.api.busy(), self.api.refused().map_or("-".into(), crate::spotify::clock), self.status, crate::spotify::NETWORK.lock().unwrap(), self.engine.log.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n")) }
     fn media(&mut self) { crate::media::show(&self.now); }
 }
-impl Search { pub fn new() -> Self { Search { text: String::new(), at: 0, sent: String::new(), when: None, enter: false } } }
+impl Search { pub fn new() -> Self { Search { text: String::new(), at: 0, sent: String::new(), when: None, enter: false, pick: None, added: vec![] } } }
 

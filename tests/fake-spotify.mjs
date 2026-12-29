@@ -26,6 +26,17 @@ export function cover(n) {                                     // plain generate
 export function fake(state = {}) {
   const s = Object.assign(state, { playing: true, track: 0, liked: false, device: true, log: [], premium: true, fail: {}, ...state }); // the test can change it while it runs
   const page = (all, q) => { const o = +q.get('offset') || 0, l = +q.get('limit') || 20; return { items: all.slice(o, o + l), total: all.length, next: o + l < all.length ? 'x' : null, offset: o, limit: l }; };
+  // playlists that remember what was done to them; every change makes a new version, and places count from the version the request names
+  const kept = n => (s.lists ??= {})[n] ??= { v: 1, songs: range(120, i => i === 3 ? null : i), day: i => i * 37 % 120 };
+  const change = (n, method, b) => {
+    const l = kept(n); if (s.scope && !s.scope.includes('playlist-modify')) return { status: 403, error: 'Insufficient client scope' };
+    if (method !== 'POST' && b.snapshot_id !== `v${l.v}`) s.stale = (s.stale || 0) + 1;
+    if (method === 'POST') l.songs.push(...b.uris.map(u => +u.match(/t(\d+)$/)[1]));
+    if (method === 'DELETE') l.songs = l.songs.filter(i => !b.items.some(x => x.uri === `spotify:track:t${i}`));
+    if (method === 'PUT') { const x = l.songs.splice(b.range_start, 1); l.songs.splice(b.insert_before - (b.insert_before > b.range_start), 0, ...x); }
+    return { snapshot_id: `v${++l.v}` };
+  };
+  s.kept = kept;
   const routes = {
     'GET me': () => ({ id: 'me', display_name: 'Aki', images: [], uri: 'spotify:user:me', external_urls: ext('user', 'me') }),
     'GET me/player': () => s.device && s.track != null ? { device: { id: 'd1', name: 'DESKTOP', type: 'Computer', volume_percent: 64, supports_volume: true }, is_playing: s.playing, progress_ms: 71000, shuffle_state: true, repeat_state: 'off', item: track(s.track) } : null,
@@ -52,8 +63,8 @@ export function fake(state = {}) {
     if (/^me\/player\/(seek|shuffle|repeat|volume)$/.test(path)) return null;
     const hit = routes[`${method} ${path}`]; if (hit) return hit(q);
     let m;
-    if ((m = path.match(/^playlists\/p(\d+)$/))) return list(+m[1]);
-    if ((m = path.match(/^playlists\/p(\d+)\/items$/))) return page(range(120, i => i === 3 ? { item: null } : i % 2 ? { item: track(i) } : { track: track(i) }), q);
+    if ((m = path.match(/^playlists\/p(\d+)$/))) return { ...list(+m[1]), snapshot_id: `v${kept(+m[1]).v}`, items: { total: kept(+m[1]).songs.length } };
+    if ((m = path.match(/^playlists\/p(\d+)\/items$/))) return method !== 'GET' ? change(+m[1], method, body) : page(kept(+m[1]).songs.map(i => i == null ? { item: null } : { added_at: new Date(Date.UTC(2026, 0, 1 + i * 37 % 120)).toISOString(), [i % 2 ? 'item' : 'track']: track(i) }), q);
     if ((m = path.match(/^albums\/al(\d+)$/))) return { ...album(+m[1]), tracks: { items: range(9, i => track(i + 4)), next: null } };
     if ((m = path.match(/^artists\/ar(\d+)$/))) return artist(+m[1]);
     if (/^artists\/ar\d+\/albums$/.test(path)) return { items: range(5, album, +path.match(/\d+/)[0] % 7) };

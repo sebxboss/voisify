@@ -1,7 +1,7 @@
 //! The pages, laid out like VOISIFY 1.x.
-use crate::{app::*, color::{Accent, Lch, Pal, PURPLE}, engine::{self, Status}, os, panels::PANEL, spotify::{ago, Item, Kind, What}, store::{Back, Tone, ROWS}, ui::*};
+use crate::{app::*, color::{Accent, Lch, Pal, PURPLE}, engine::{self, Status}, os, panels::PANEL, spotify::{ago, Edit, Item, Kind, What}, store::{Back, Tone, ROWS}, ui::*};
 use egui::{pos2, vec2, Align2, Color32, Id, Key, Mesh, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
-use std::time::{Duration, Instant};
+use std::{rc::Rc, time::{Duration, Instant}};
 
 const DOCK: [(View, &str, &str); 5] = [(View::Home, "Home", "house"), (View::Discover, "Discover", "compass"), (View::Library, "Library", "library"), (View::Liked, "Liked Songs", "heart"), (View::Search, "Search", "search")];
 const MOODS: [&str; 14] = ["phonk", "drum and bass", "synthwave", "metal", "hyperpop", "techno", "lo-fi", "dubstep", "hip hop", "ambient", "trap", "house", "indie rock", "jazz"];
@@ -593,17 +593,38 @@ impl App {
         y + (if busy { 12 } else { list.len() }).div_ceil(cols) as f32 * tall
     }
     /// Songs one below the other; only those on screen are drawn, and more are fetched near the end.
-    fn songs(&mut self, ui: &mut Ui, m: Room, y: f32, what: &What, items: &[Item], plain: bool, liked: bool, play: impl Fn(usize) -> Play) -> f32 {
+    fn songs(&mut self, ui: &mut Ui, m: Room, y: f32, what: &What, items: &[Item], order: Option<&[u32]>, plain: bool, liked: bool, moves: bool, play: impl Fn(usize) -> Play) -> f32 {
         let first = ((-y) / 58.).max(0.) as usize;
-        for (n, i) in items.iter().enumerate().skip(first).take((m.h / 58.) as usize + 2) {
-            let r = Rect::from_min_size(pos2(m.x, y + n as f32 * 58.), vec2(m.inner(), 58.));
+        let drag = self.dragged(ui, m, y, what, items, moves);
+        for n in (first.saturating_sub(1)..items.len()).take((m.h / 58.) as usize + 3) {
+            let i = &items[order.map_or(n, |o| o[n] as usize)];
+            // the others make room where the dragged one would land
+            let (mut aside, mut place) = (0., n + 1);
+            if let Some((d, to)) = &drag {
+                if n == d.from { continue; }
+                aside = if d.from < n && n < *to { -58. } else if *to <= n && n < d.from { 58. } else { 0. };
+                place = (place as f32 + aside / 58.) as usize;
+                if self.moving() { aside = ui.ctx().animate_value_with_time(Id::unique(("aside", d.born, n)), aside, 0.12); }
+            }
+            let r = Rect::from_min_size(pos2(m.x, y + n as f32 * 58. + aside), vec2(m.inner(), 58.));
             let id = format!("liked{}", i.uri); // also read by the right-click menu
             let on = liked.then(|| ui.data(|d| d.get_temp::<bool>(Id::unique(&id))).unwrap_or(true));
-            match self.row(ui, &format!("row{n}"), r, n + 1, i, plain, on) {
+            match self.row(ui, &format!("row{n}"), r, place, i, plain, on, moves) {
                 RowHit::Play => self.play(play(n)),
                 RowHit::Heart => { let v = !on.unwrap_or(true); ui.data_mut(|d| d.insert_temp(Id::unique(&id), v)); self.like(i.uri.clone(), v); }
+                RowHit::Drag => if let Some(p) = ui.input(|i| i.pointer.press_origin()) { self.drag = Some(Drag { what: what.clone(), from: n, uri: i.uri.clone(), grab: p.y - r.min.y, born: self.frame }); ui.ctx().request_repaint(); },
                 RowHit::None => {}
             }
+        }
+        if let (Some((d, _)), Some(p)) = (&drag, ui.input(|i| i.pointer.latest_pos())) {
+            let i = &items[d.from];
+            let r = Rect::from_min_size(pos2(m.x, p.y - d.grab), vec2(m.inner(), 58.));
+            self.shadow(ui, r, 14., 10, 30, 0.6);
+            ui.painter().rect(r, self.round(14.), self.pal.surface, Stroke::new(1., self.pal.lavender.gamma_multiply(0.3)), StrokeKind::Inside);
+            self.icon(ui, "list-music", pos2(r.min.x + 23., r.center().y), 16., self.pal.lavender);
+            self.art(ui, i, Rect::from_min_size(pos2(r.min.x + 56., r.center().y - 22.), Vec2::splat(44.)), 10., 0.);
+            text(ui, pos2(r.min.x + 114., r.center().y - 9.5), Align2::LEFT_CENTER, &i.name, 14., W::M, self.pal.text, r.width() - 180.);
+            text(ui, pos2(r.min.x + 114., r.center().y + 9.5), Align2::LEFT_CENTER, &i.by(), 12.5, W::R, self.pal.muted, r.width() - 180.);
         }
         let end = y + items.len() as f32 * 58.;
         if end < m.h + 600. { self.more(what); }
@@ -611,9 +632,67 @@ impl App {
         if let Some(e) = s.error.clone().filter(|_| !items.is_empty()) { return self.hint(ui, m.x, end, &e); }
         end + if s.page.next.is_some() { 60. } else { 0. }
     }
+    /// The song under way and the place it would go to now. Letting go puts it there, Escape puts it back.
+    fn dragged(&mut self, ui: &Ui, m: Room, y: f32, what: &What, items: &[Item], moves: bool) -> Option<(Drag, usize)> {
+        let d = self.drag.clone().filter(|d| d.what == *what)?;
+        let (p, down, esc, dt) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.key_pressed(Key::Escape), i.stable_dt.min(0.05)));
+        let same = items.get(d.from).is_some_and(|i| i.uri == d.uri); // the list may have changed meanwhile
+        let (Some(p), true, false) = (p, moves && same, esc) else { self.drag = None; return None };
+        let to = ((p.y - d.grab + 29. - y) / 58.).max(0.) as usize; // the row its middle is over
+        let to = if to > d.from { (to + 1).min(items.len()) } else { to };
+        if !down {
+            self.drag = None;
+            if to != d.from && to != d.from + 1 {
+                let place = items.get(to).map_or_else(|| items[items.len() - 1].at + 1, |i| i.at);
+                if let Some(list) = self.slots.get(what).and_then(|s| s.page.head.clone()) { self.edit(&list, Edit::Move { from: items[d.from].at, to: place }); }
+            }
+            return None;
+        }
+        // near the edges the list comes along
+        let pull = if p.y < 120. { p.y - 120. } else { (p.y - (m.h - 130.)).max(0.) };
+        if pull != 0. { let to = self.scroll.to + pull.clamp(-90., 90.) * 9. * dt; self.scroll.go(to); self.scroll.at = self.scroll.to; }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        ui.ctx().request_repaint();
+        Some((d, to))
+    }
+    /// How a list is sorted, or `None` for the way it is on Spotify.
+    fn sort_of(&self, key: &str) -> Option<(u8, bool)> { self.set.sorts.get(key).copied() }
+    /// The line above the songs that sorts them. Sorting needs all songs of the list, so the rest is fetched as well.
+    fn sorter(&mut self, ui: &Ui, m: Room, y: f32, key: &str, what: &What, page: &crate::spotify::Page, mine: bool) -> (f32, Option<Rc<Vec<u32>>>) {
+        let now = self.sort_of(key);
+        let right = pos2(m.w - m.side, y + 19.);
+        let (by, down) = now.unwrap_or((0, false));
+        let mut new = now;
+        let wide = 390.; // of the options
+        if now.is_some() {
+            let r = Rect::from_center_size(pos2(right.x - wide - 22., right.y), Vec2::splat(36.));
+            if self.icon_button(ui, "sortway", if down { "arrow-down" } else { "arrow-up" }, "Turn the order around", r, 17., self.pal.lavender, true) { new = Some((by, !down)); }
+        }
+        if let Some(n) = self.choice(ui, "sort", right, &crate::spotify::SORTS, Some(by as usize)) {
+            new = match n as u8 { 0 => None, b if b == by => Some((by, !down)), b => Some((b, b == 4)) }; // what was added last is what one looks for
+        }
+        if new != now {
+            match new { Some(s) => { self.set.sorts.insert(key.into(), s); } None => { self.set.sorts.remove(key); } }
+            self.changed();
+            ui.ctx().request_repaint();
+        }
+        if page.next.is_some() && now.is_some() {
+            self.more(what);
+            let t = format!("{} of {} songs so far", page.items.len(), page.total.unwrap_or(0));
+            if self.slots[what].error.is_none() { text(ui, pos2(m.x, right.y), Align2::LEFT_CENTER, &t, 13., W::R, self.pal.muted, right.x - wide - 50. - m.x); }
+        }
+        else if mine { text(ui, pos2(m.x, right.y), Align2::LEFT_CENTER, if now.is_some() { "Choose List order to move songs" } else { "Drag a song to move it" }, 13., W::R, self.pal.muted, right.x - wide - 50. - m.x); }
+        let Some(s) = now else { self.sorted = None; return (y + 52., None) };
+        let at = self.slots[what].at;
+        if !self.sorted.as_ref().is_some_and(|o| o.0 == *what && o.1 == s && o.2 == page.items.len() && o.3 == at) {
+            self.sorted = Some((what.clone(), s, page.items.len(), at, Rc::new(crate::spotify::order(&page.items, s.0, s.1))));
+        }
+        (y + 52., self.sorted.as_ref().map(|o| o.4.clone()))
+    }
     fn liked_page(&mut self, ui: &mut Ui, m: Room, y: f32) -> f32 {
         let y = y + 26.;
-        let page = self.need(&What::Liked, 5);
+        let page = self.need(&What::Liked, 60);
+        self.watch(ui, &What::Liked);
         let face = Rect::from_min_size(pos2(m.x, y), Vec2::splat(184.));
         self.shadow(ui, face, 22., 18, 44, 0.5);
         self.tile(ui, "likedface", face, 0., "", "", "");
@@ -622,18 +701,22 @@ impl App {
         spaced(ui, pos2(x, face.max.y - 124.), Align2::LEFT_CENTER, "Liked Songs", ((m.w - m.l + 10.) * 0.046).clamp(38., 64.), W::S, self.pal.text, m.w - m.side - x, -0.035);
         if let Some(n) = page.total { text(ui, pos2(x, face.max.y - 72.), Align2::LEFT_CENTER, &plural(n, "song"), 14., W::R, self.pal.muted, 300.); }
         let (r, hit) = self.button(ui, "likedplay", pos2(x, face.max.y - 44.), "Play", Some("play-fill"), false);
-        if hit { if page.items.is_empty() { self.mix(2); } else { self.play(songs(&page.items, 0)); } }
+        let play = hit;
         if self.button(ui, "likedmix", pos2(r.max.x + 10., face.max.y - 44.), "Shuffle", Some("shuffle"), true).1 { self.mix(2); }
         self.again_button(ui, Rect::from_min_size(pos2(m.w - m.side - 36., face.max.y - 40.), Vec2::splat(36.)), &What::Liked);
         let y = self.note(ui, m, face.max.y + 30., page.note.as_deref());
         if page.items.is_empty() {
+            if play { self.mix(2); }
             let s = &self.slots[&What::Liked];
             if s.busy { return y; }
             let Some(e) = s.error.clone() else { return self.hint(ui, m.x, y, "Songs you heart appear here.") };
             let y = self.stand_in(ui, m, y, e);
             return self.stand_in(ui, m, y, String::new());
         }
-        self.songs(ui, m, y, &What::Liked, &page.items, false, true, |n| songs(&page.items, n))
+        let (y, order) = self.sorter(ui, m, y, "liked", &What::Liked, &page, false);
+        let from = |n| match &order { Some(o) => Play::sorted(&page.items, o, n), None => songs(&page.items, n) };
+        if play { self.play(from(0)); }
+        self.songs(ui, m, y, &What::Liked, &page.items, order.as_ref().map(|o| &o[..]), false, true, false, from)
     }
 
     // ---------- playlist, album, artist ----------
@@ -641,8 +724,10 @@ impl App {
         let from = y;
         let y = y + 8. + 20. + 22.;
         let what = match kind { Kind::Playlist => What::Playlist(id.clone()), Kind::Album => What::Album(id.clone()), _ => What::Artist(id.clone()) };
-        let mut page = self.need(&what, 10);
         let uri = format!("spotify:{}:{id}", match kind { Kind::Playlist => "playlist", Kind::Album => "album", _ => "artist" });
+        let mut page = self.need(&what, if kind == Kind::Playlist { 60 } else { 10 });
+        if kind == Kind::Playlist { self.watch(ui, &what); }
+        let mut whole = kind == Kind::Playlist;
         let mut note = page.note.clone();
         if page.head.is_none() && !self.slots[&what].busy {
             if let Some(i) = self.met(&uri) {
@@ -654,6 +739,7 @@ impl App {
                     items.extend(self.player.next.iter().filter(|n| n.1 == "context").map(|n| n.0.clone()));
                 }
                 note = self.slots[&what].error.clone();
+                whole = false;
                 page = std::rc::Rc::new(crate::spotify::Page { head: Some(Item { total: None, ..i }), items, ..Default::default() });
             }
         }
@@ -681,28 +767,35 @@ impl App {
             _ => { text(ui, pos2(x, ly), Align2::LEFT_CENTER, "Artist", 14., W::R, muted, width); }
         }
         let (r, hit) = self.button(ui, "mastplay", pos2(x, bottom - 42.), "Play", Some("play-fill"), false);
-        if hit { self.play(Play::all(&o)); }
+        let play = hit;
         let (r, hit) = self.button(ui, "mastshuffle", pos2(r.max.x + 10., bottom - 42.), "Shuffle", Some("shuffle"), true);
         if hit { self.shuffled(Play::all(&o)); }
+        let mine = whole && self.may_change(&o);
         if kind == Kind::Playlist {
             let on = self.pinned(&o.uri);
             if self.icon_button(ui, "mastpin", if on { "pin-fill" } else { "pin" }, if on { "Unpin from Home" } else { "Pin to Home" }, Rect::from_min_size(pos2(r.max.x + 10., bottom - 39.), Vec2::splat(36.)), 18., if on { self.pal.lavender } else { muted }, true) { self.pin(&o); }
+            if mine && self.button(ui, "mastadd", pos2(r.max.x + 56., bottom - 42.), "Add songs", Some("list-plus"), true).1 { self.pick(Pick::From(o.clone())); }
         }
         let again = Rect::from_min_size(pos2(m.w - m.side - 36., bottom - 39.), Vec2::splat(36.));
         self.again_button(ui, again, &what);
         let y = bottom + 34.;
         let y = self.note(ui, m, y, note.as_deref());
+        if play && (!whole || page.items.is_empty() || self.sort_of(&uri).is_none()) { self.play(Play::all(&o)); }
         if kind == Kind::Artist {
             let songs_of = What::ArtistSongs(id.clone(), o.name.clone());
             let top = self.need(&songs_of, 60);
-            let y = self.songs(ui, m, y, &songs_of, &top.items, false, false, |n| songs(&top.items, n)) + if top.items.is_empty() { 0. } else { 30. };
+            let y = self.songs(ui, m, y, &songs_of, &top.items, None, false, false, false, |n| songs(&top.items, n)) + if top.items.is_empty() { 0. } else { 30. };
             let y = self.shelf(ui, m, y, "Albums", "", What::ArtistAlbums(id.clone(), "album"), 60, Style::Cards(168.), "");
             let y = self.shelf(ui, m, y, "Singles and EPs", "", What::ArtistAlbums(id.clone(), "single"), 60, Style::Cards(168.), "");
             return self.shelf(ui, m, y, "Appears on", "", What::ArtistAlbums(id, "appears_on"), 60, Style::Cards(168.), "");
         }
         if page.items.is_empty() { return if note.is_some() { self.hint(ui, m.x, y - 16., "Press Play: the songs show up here as soon as the list plays.") } else { self.hint(ui, m.x, y, if page.total == Some(u32::MAX) { "Spotify does not let other apps list the songs in this playlist. Play still works." } else { "Nothing in here yet." }) }; }
+        let (y, order) = if whole { self.sorter(ui, m, y, &uri, &what, &page, mine) } else { (y, None) };
+        // the servers know only the list's own order, so a sorted one is sent song by song
+        let from = |n| match &order { Some(s) => Play::sorted(&page.items, s, n), None => Play::within(&o.uri, &page.items, n) };
+        if play && order.is_some() { self.play(from(0)); }
         // an album's songs come without the album's name and cover
-        self.songs(ui, m, y, &what, &page.items, kind == Kind::Album, false, |n| Play::within(&o.uri, &page.items, n))
+        self.songs(ui, m, y, &what, &page.items, order.as_ref().map(|o| &o[..]), kind == Kind::Album, false, mine && order.is_none(), from)
     }
     /// Memory in MB, measured every two seconds while somebody looks at it.
     fn memory_now(&self, ui: &Ui) -> u64 {
@@ -811,7 +904,7 @@ impl App {
         let y = self.note(ui, m, y, page.note.as_deref());
         let of = |k: Kind| page.items.iter().filter(|i| i.kind == k).cloned().collect::<Vec<_>>();
         let tracks = of(Kind::Track);
-        let mut y = self.songs(ui, m, y, &what, &tracks, false, false, |n| songs(&tracks, n));
+        let mut y = self.songs(ui, m, y, &what, &tracks, None, false, false, false, |n| songs(&tracks, n));
         if further { y = self.further(ui, m, y, slow); }
         y += 40.;
         for (t, k, st) in [("Artists", Kind::Artist, Style::Portraits), ("Albums", Kind::Album, Style::Cards(168.)), ("Playlists", Kind::Playlist, Style::Cards(168.))] {
@@ -831,6 +924,7 @@ impl App {
         for n in 0..4 { ui.painter().rect_filled(Rect::from_min_size(pos2(m.x, y + 44. + n as f32 * 58.), vec2(m.inner(), 50.)), self.round(14.), self.pal.surface.gamma_multiply(0.4 - 0.09 * n as f32)); }
         y + 44. + 4. * 58.
     }
+    pub fn pick(&mut self, p: Pick) { self.palette = Some(Search { pick: Some(p), ..Search::new() }); self.focus = Some(Id::unique("palette")); self.ctx.request_repaint(); }
     fn palette(&mut self, ui: &mut Ui, s: Rect) {
         let Some(mut p) = self.palette.take() else { return };
         ui.painter().rect_filled(s, 0, self.pal.bg.gamma_multiply(0.66));
@@ -846,8 +940,30 @@ impl App {
         own.push((if playing { "Pause" } else { "Play" }, if playing { "pause" } else { "play" }, Box::new(|a| a.toggle())));
         own.push(("Next song", "skip-forward", Box::new(|a| a.skip(true))));
         own.push(("Previous song", "skip-back", Box::new(|a| a.skip(false))));
-        let what = self.asked(&mut p, ui);
-        if let Some(what) = &what {
+        let pick = p.pick.clone();
+        if pick.is_some() { own.clear(); }
+        let mut hint = "Search songs, artists, pages…".to_string();
+        let what = if matches!(pick, Some(Pick::Into(_))) { None } else { self.asked(&mut p, ui) };
+        if let Some(Pick::Into(song)) = &pick {
+            hint = format!("Add “{}” to…", song.name);
+            let page = self.need(&What::Playlists, 5);
+            for l in page.items.iter().filter(|l| self.may_change(l) && l.name.to_lowercase().contains(&q)) {
+                let (to, i) = (l.clone(), song.clone());
+                hits.push((l.name.clone(), l.total.map_or(String::new(), |n| plural(n, "song")), Some(l.clone()), "", "Add", Box::new(move |a| a.edit(&to, Edit::Add(i)))));
+            }
+            if hits.is_empty() && !self.slots[&What::Playlists].busy { let t = self.slots[&What::Playlists].error.clone().unwrap_or_else(|| if q.is_empty() { "You have no playlists of your own yet." } else { "None of your playlists has this name." }.into()); hits.push((t, String::new(), None, "list-music", "", Box::new(|_| {}))); }
+        } else if let Some(Pick::From(list)) = &pick {
+            hint = format!("Find songs for {}", list.name);
+            let from = what.clone().unwrap_or(What::Recent); // what was heard last is a good start
+            let (page, there) = (self.need(&from, 10), self.need(&What::Playlist(list.id.clone()), 60));
+            if what.is_some() { self.more(&from); }
+            self.more(&What::Playlist(list.id.clone())); // to know what is in it already
+            for i in page.items.iter().filter(|i| i.kind == Kind::Track && !i.uri.is_empty()).take(20) {
+                let has = p.added.contains(&i.uri) || there.items.iter().any(|t| t.uri == i.uri);
+                let (to, i2) = (list.clone(), i.clone());
+                hits.push((i.name.clone(), i.by(), Some(i.clone()), "", if has { "In the list" } else { "Add" }, Box::new(move |a| if !has { a.edit(&to, Edit::Add(i2)) })));
+            }
+        } else if let Some(what) = &what {
             let page = self.need(what, 10);
             self.more(what);
             let mut n = [0; 4];
@@ -867,7 +983,7 @@ impl App {
             let h = (n.to_string(), String::new(), None, i, "", f);
             if n_.starts_with(&q) { hits.insert(first, h); first += 1; } else { hits.push(h); } // a page of VOISIFY meant by name comes before songs
         }
-        if what.is_some() { let t = p.text.trim().to_string(); hits.push((format!("See everything for “{t}”"), String::new(), None, "search", "", Box::new(move |a| { a.find = Search { text: t, ..Search::new() }; a.go(View::Search); }))); }
+        if what.is_some() && pick.is_none() { let t = p.text.trim().to_string(); hits.push((format!("See everything for “{t}”"), String::new(), None, "search", "", Box::new(move |a| { a.find = Search { text: t, ..Search::new() }; a.go(View::Search); }))); }
         let (down, up, enter) = ui.input(|i| (i.key_pressed(Key::ArrowDown), i.key_pressed(Key::ArrowUp), i.key_pressed(Key::Enter)));
         let n = hits.len().max(1);
         if down { p.at = (p.at + 1) % n; }
@@ -884,7 +1000,7 @@ impl App {
         let esc = Rect::from_min_size(pos2(r.max.x - 18. - 33., r.min.y + 19.), vec2(33., 23.));
         ui.painter().rect_stroke(esc, self.round(7.), Stroke::new(1., self.pal.line()), StrokeKind::Inside);
         text(ui, esc.center(), Align2::CENTER_CENTER, "Esc", 11.5, W::M, self.pal.muted, 40.);
-        let f = self.field(ui, "palette", Rect::from_min_max(pos2(r.min.x + 49., r.min.y + 10.), pos2(esc.min.x - 13., r.min.y + 52.)), &mut p.text, "Search songs, artists, pages…", 18., W::R, false);
+        let f = self.field(ui, "palette", Rect::from_min_max(pos2(r.min.x + 49., r.min.y + 10.), pos2(esc.min.x - 13., r.min.y + 52.)), &mut p.text, &hint, 18., W::R, false);
         if f.changed() { p.at = 0; p.when = Some(Instant::now()); }
         f.request_focus();
         let mut done = shade.clicked().then_some(usize::MAX);
@@ -904,7 +1020,16 @@ impl App {
             else { text(ui, pos2(tx, l.center().y - 9.), Align2::LEFT_CENTER, &h.0, 14., W::M, self.pal.text, tw); text(ui, pos2(tx, l.center().y + 9.5), Align2::LEFT_CENTER, &h.1, 12.5, W::R, self.pal.muted, tw); }
             if res.clicked() { done = Some(k); }
         }
-        match done { None => self.palette = Some(p), Some(k) => if k < hits.len() { (hits.swap_remove(k).5)(self); } }
+        match done {
+            None => self.palette = Some(p),
+            Some(k) if k < hits.len() => {
+                let h = hits.swap_remove(k);
+                // several songs in a row: the box stays until Escape or a click beside it
+                if let (Some(Pick::From(_)), Some(i)) = (&pick, &h.2) { p.added.push(i.uri.clone()); self.palette = Some(p); }
+                (h.5)(self);
+            }
+            Some(_) => {}
+        }
     }
 
     // ---------- settings ----------

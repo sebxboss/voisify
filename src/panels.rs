@@ -1,5 +1,5 @@
 //! What lies over the pages: the player bar, Up next, the right-click menu, the mini window and the big screen.
-use crate::{app::*, engine::Status, os_sound::State, sound, spotify::{Item, Kind}, ui::*};
+use crate::{app::*, engine::Status, os_sound::State, sound, spotify::{Edit, Item, Kind, What}, ui::*};
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, Id, Key, Mesh, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use std::time::Duration;
 
@@ -7,7 +7,7 @@ pub const PANEL: f32 = 372.;
 pub const SMALL: [f32; 2] = [420., 112.];
 pub const SMALL_ROUND: f32 = 30.; // its corners; the cover inside follows them
 #[derive(Clone, Copy, PartialEq)]
-enum Act { Play, Next, Shuffle, Open, Album, Artist(usize), Like, Pin, Link }
+enum Act { Into, Out, Play, Next, Shuffle, Open, Album, Artist(usize), Like, Pin, Link }
 
 impl App {
     // ---------- the player bar: on every page ----------
@@ -405,6 +405,10 @@ impl App {
         let track = i.kind == Kind::Track;
         if track { l.push((Act::Next, "list-plus", "Play next".into())); } else { l.push((Act::Shuffle, "shuffle", "Shuffle".into())); l.push((Act::Open, "corner-down-left", "Open".into())); }
         if track && i.uri.starts_with("spotify:track:") { let on = self.is_liked(ui, &i); l.push((Act::Like, if on { "heart-fill" } else { "heart" }, if on { "Remove from Liked Songs" } else { "Save to Liked Songs" }.into())); }
+        // the playlist on the screen, if the song is in it and the user may change it
+        let list = if let View::List(Kind::Playlist, id) = &self.view { self.slots.get(&What::Playlist(id.clone())).filter(|s| s.page.items.iter().any(|t| t.uri == i.uri)).and_then(|s| s.page.head.clone()).filter(|h| self.may_change(h)) } else { None };
+        if track && !i.uri.is_empty() { l.push((Act::Into, "list-music", "Add to a playlist".into())); }
+        if list.is_some() { l.push((Act::Out, "x", "Take out of this playlist".into())); }
         if i.kind == Kind::Playlist { let on = self.pinned(&i.uri); l.push((Act::Pin, if on { "pin-off" } else { "pin" }, if on { "Unpin from Home" } else { "Pin to Home" }.into())); }
         if track && !i.album.1.is_empty() { l.push((Act::Album, "disc-3", "Go to the album".into())); }
         if i.kind != Kind::Artist { for (n, a) in i.artists.iter().enumerate().take(3).filter(|a| !a.1.1.is_empty()) { l.push((Act::Artist(n), "user", format!("Go to {}", a.0))); } }
@@ -429,6 +433,8 @@ impl App {
                     Act::Play => self.play(if track { Play { songs: vec![i.uri.clone()], first: Some(i.clone()), ..Default::default() } } else { Play::all(&i) }),
                     Act::Shuffle => self.shuffled(Play::all(&i)),
                     Act::Next => self.enqueue(&i),
+                    Act::Into => self.pick(Pick::Into(i.clone())),
+                    Act::Out => if let Some(p) = &list { self.edit(p, Edit::Remove(i.uri.clone())); },
                     Act::Open => self.open(&i),
                     Act::Album => self.go(View::List(Kind::Album, i.album.1.clone())),
                     Act::Artist(n) => self.go(View::List(Kind::Artist, i.artists[n].1.clone())),

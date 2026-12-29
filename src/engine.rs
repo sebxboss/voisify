@@ -57,7 +57,7 @@ fn exe() -> PathBuf {
 /// Left behind once this PC has met the account. From then on "not logged in" means "not yet", for a while.
 fn met() -> PathBuf { home().join("paired") }
 
-fn beat() -> Duration { Duration::from_millis(if cfg!(debug_assertions) { std::env::var("VOISIFY_TEST_BEAT").ok().and_then(|b| b.parse().ok()).unwrap_or(10_000) } else { 10_000 }) }
+pub fn beat() -> Duration { Duration::from_millis(if cfg!(debug_assertions) { std::env::var("VOISIFY_TEST_BEAT").ok().and_then(|b| b.parse().ok()).unwrap_or(10_000) } else { 10_000 }) }
 
 struct Runner {
     rx: Receiver<Order>, tx: Sender<Order>, log: Log, pid: Arc<AtomicU32>, emit: Box<dyn Fn(Event) + Send>,

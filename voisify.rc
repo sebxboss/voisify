@@ -2,8 +2,8 @@
 1 ICON "assets/icon.ico"
 1 24 "voisify.manifest"
 1 VERSIONINFO
-FILEVERSION 2,3,1,0
-PRODUCTVERSION 2,3,1,0
+FILEVERSION 2,4,0,0
+PRODUCTVERSION 2,4,0,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -14,8 +14,8 @@ BEGIN
       VALUE "FileDescription", "VOISIFY"
       VALUE "ProductName", "VOISIFY"
       VALUE "CompanyName", "VOISIFY"
-      VALUE "FileVersion", "2.3.1"
-      VALUE "ProductVersion", "2.3.1"
+      VALUE "FileVersion", "2.4.0"
+      VALUE "ProductVersion", "2.4.0"
       VALUE "OriginalFilename", "voisify.exe"
     END
   END

@@ -21,9 +21,9 @@ const tests = {
     const t = await start(); await wait(1500);
     for (const p of ['discover', 'library', 'liked']) { await t.click(DOCK[p], 35); t.move(640, 780); await wait(1500); t.shot(p); }
     t.move(640, 500); await t.wheel(1, 70); await wait(1500); await t.wheel(1, 60); await wait(1200); assert.deepEqual(t.sent('me/tracks').map(l => +l[2].offset), [0, 50, 100]);
-    await t.wheel(-1, 160); await wait(800); t.move(300, 230); await wait(200); await t.click(80, 347); const play = await until(() => t.sent('me/player/play').at(-1), 'song starts'); assert.equal(play[2].device_id, 'd9'); assert.deepEqual(play[3].uris.slice(0, 2), ['spotify:track:t0', 'spotify:track:t1']);
+    await t.wheel(-1, 160); await wait(800); t.move(300, 230); await wait(200); await t.click(80, 399); const play = await until(() => t.sent('me/player/play').at(-1), 'song starts'); assert.equal(play[2].device_id, 'd9'); assert.deepEqual(play[3].uris.slice(0, 2), ['spotify:track:t0', 'spotify:track:t1']);
     await wait(500); t.shot('playing');
-    await t.click(DOCK.library, 35); await wait(600); await t.click(140, 260); await wait(1200); t.shot('playlist'); await t.click(80, 475); await wait(500); assert.equal(t.sent('me/player/play').at(-1)[3].context_uri, 'spotify:playlist:p0');
+    await t.click(DOCK.library, 35); await wait(600); await t.click(140, 260); await wait(1200); t.shot('playlist'); await t.click(80, 521); await wait(700); assert.equal(t.sent('me/player/play').at(-1)[3].context_uri, 'spotify:playlist:p0');
     await t.click(70, 97); await wait(500); await t.click(385, 131); await wait(900); t.shot('library-artists'); await t.click(140, 260); await wait(1500); t.shot('artist'); t.move(640, 500); await t.wheel(1, 8); await wait(700); await t.click(140, 420); await wait(1000); t.shot('album'); ok(t); await t.stop();
   },
   async search() {
@@ -35,6 +35,36 @@ const tests = {
     const t = await start({ settings: { tone: 'Custom', custom: [255, 122, 61], corners: 0, back: 'Haze', cover: 80, mini_on_home: true, time_left: true, rows: [['Most Played', true], ['Jump Back In', false], ['Recently Played', true]] } }); await wait(2500); t.shot('custom');
     await t.key('ctrl+k'); await t.type('settings'); await t.key('Return'); await wait(500); await t.click(655, 236); await wait(900); t.shot('custom-settings'); const s = t.set(); assert.equal(s.tone, 'Purple'); assert.equal(s.rows.length, 8); assert.equal(s.rows[0][0], 'Most Played'); ok(t); await t.stop();
   },
+  async sort() { // the songs of a list by title, artist, album, date and length; the music follows
+    const all = [...Array(120).keys()].filter(i => i !== 3), uris = l => l.slice(0, 100).map(i => `spotify:track:t${i}`), last = t => t.sent('me/player/play').at(-1)[3];
+    const t = await start(); await wait(1500); await t.click(DOCK.library, 35); await wait(600); await t.click(140, 260); await wait(1200); t.shot('sort-off');
+    const n = t.sent('playlists/p0/items').length; assert.equal(n, 1, 'an unsorted list is fetched as far as it is seen');
+    await t.click(1167, 401); await until(() => t.sent('playlists/p0/items').length === 3, 'the whole list is fetched'); await wait(600); t.shot('sort-length');
+    await t.click(356, 327); await until(() => last(t)?.uris, 'starts'); const ms = i => 151000 + (i * 7919) % 160000; assert.deepEqual(last(t).uris, uris([...all].sort((a, b) => ms(a) - ms(b) || a - b))); assert.equal(last(t).context_uri, undefined);
+    await t.click(1101, 401); await wait(500); t.shot('sort-added'); await t.click(80, 521); await wait(600); const day = i => i * 37 % 120, added = [...all].sort((a, b) => day(b) - day(a)); assert.deepEqual(last(t).uris, uris(added.slice(1)), 'from the second row on');
+    await t.click(792, 401); await wait(1500); assert.deepEqual(Object.values(t.set().sorts), [[4, false]]); await t.click(80, 463); await wait(500); assert.deepEqual(last(t).uris, uris([...added].reverse()));
+    await t.click(858, 401); await wait(1500); assert.deepEqual(t.set().sorts, {}); await t.click(80, 521); await wait(500); assert.equal(last(t).context_uri, 'spotify:playlist:p0'); assert.equal(last(t).offset.position, 1); ok(t); await t.stop();
+    const s = await start({ size: [900, 640], settings: { side: 2, sorts: { liked: [1, false] } } }); await wait(1800); await s.click(514, 35); await wait(1800); s.shot('sort-slim'); ok(s); await s.stop();
+  },
+  async edit() { // a playlist of one's own: move, add, take out; changes made elsewhere arrive by themselves
+    const AGREE = t => writeFileSync(t.dir + '/browser', `#!/bin/bash\nexport no_proxy=127.0.0.1\nst=$(sed -n 's/.*[?&]state=\\([^&]*\\).*/\\1/p' <<<"$1")\nsleep 0.5\ncurl -s "http://127.0.0.1:43127/callback?code=AQ123&state=$st" > /dev/null\n`, { mode: 0o755 });
+    const t = await start({ beat: 1000 }), songs = (n = 0) => t.api.kept(n).songs, sent = m => t.api.log.filter(l => l[0] === m && l[1] === 'playlists/p0/items'); await wait(1500);
+    await t.click(DOCK.library, 35); await wait(600); await t.click(140, 260); await wait(1200); t.shot('edit');
+    await t.drag(400, 463, 400, 590, () => t.shot('edit-drag')); await until(() => sent('PUT').length === 1, 'the song moves'); assert.deepEqual(sent('PUT')[0][3], { range_start: 0, insert_before: 4, range_length: 1, snapshot_id: 'v1' }); assert.deepEqual(songs().slice(0, 6), [1, 2, null, 0, 4, 5]);
+    await wait(300); t.shot('edit-moved'); await t.drag(400, 579, 400, 440); await t.drag(400, 695, 400, 520); await until(() => sent('PUT').length === 3, 'one after the other'); await wait(400); assert.deepEqual(songs().slice(0, 7), [0, 5, 1, 2, null, 4, 6]); assert.equal(t.api.stale, undefined, 'each counts from the one before');
+    await t.click(80, 521); await until(() => t.sent('me/player/play').at(-1)?.[3].offset?.position === 1, 'plays from the new place');
+    // more songs, several in a row
+    await t.click(658, 327); await wait(700); t.shot('edit-find'); await t.type('violet'); await wait(1500); t.shot('edit-found'); const n = songs().length; await t.click(640, 200); await until(() => songs().length === n, 'one that is in the list is not added twice');
+    t.api.kept(0).songs = songs().filter(i => i !== 4 && i !== 5); t.api.kept(0).v++; const seen = sent('GET').length; await until(() => sent('GET').length > seen, 'a change made in Spotify is noticed', 9000); await wait(900); t.shot('edit-elsewhere');
+    await t.click(640, 305); await until(() => songs().at(-1) === 4, 'added at the end'); await t.click(640, 357); await until(() => songs().at(-1) === 5, 'and another'); await wait(300); t.shot('edit-added'); await t.key('Escape'); await wait(300);
+    await t.click(400, 463, 3); await wait(300); t.shot('edit-menu'); await t.click(500, 285); await until(() => sent('DELETE').length === 1, 'taken out'); assert.ok(!songs().includes(0)); await wait(500);
+    // into a list from anywhere
+    await t.click(DOCK.liked, 35); await wait(900); await t.click(400, 457, 3); await wait(300); await t.click(500, 590); await wait(600); t.shot('edit-into'); await t.type('late'); await wait(300); await t.key('Return'); await until(() => songs(1).at(-1) === 1, 'in the other list'); ok(t); await t.stop();
+    // a sign-in from before: Spotify is asked once, then the wish is carried out
+    const o = await start({ state: { scope: 'user-library-read playlist-read-private' } }); AGREE(o); await wait(1500); await o.click(DOCK.library, 35); await wait(600); await o.click(140, 260); await wait(1200); await o.drag(400, 463, 400, 590);
+    await until(() => o.api.kept(0).v === 2, 'allowed and moved'); assert.deepEqual(o.api.kept(0).songs.slice(0, 5), [1, 2, null, 0, 4]); assert.match(o.opened(), /playlist-modify-private/); await wait(500); o.shot('edit-allowed'); assert.equal(o.set().signed_in, true); ok(o); await o.stop();
+    const f = await start({ state: { fail: { 'PUT playlists/p0/items': () => ({ status: 502, error: 'x' }) } } }); await wait(1500); await f.click(DOCK.library, 35); await wait(600); await f.click(140, 260); await wait(1200); f.shot('edit-before'); await f.drag(400, 463, 400, 590); await wait(1500); f.shot('edit-failed'); ok(f); await f.stop();
+  },
   async credits() { // the last line of Settings leads to Discord
     const t = await start({ settings: { side: 1 } }); await wait(2500); await t.key('ctrl+k'); await t.type('settings'); await t.key('Return'); await wait(700); t.move(768, 492); for (let i = 0; i < 5; i++) await t.wheel(1, 10); await wait(900);
     await t.click(566, 676); await until(() => t.has('opened') && readFileSync(t.dir + '/opened', 'utf8').includes('https://discord.gg/qf75pp4BBE'), 'the link opens'); ok(t); await t.stop();
@@ -43,7 +73,7 @@ const tests = {
     const now = t => t.now().at(-1), t = await start(); await wait(2000); await t.key('space'); await wait(700);
     await t.click(1030, 380); await until(() => now(t).name === 'Gravity Assist' && now(t).playing && !now(t).waiting, 'a song in Up next is a click away'); await wait(300);
     await t.key('q'); await wait(400); t.shot('queue'); await t.key('q'); await wait(300);
-    await t.click(732, 35); await wait(900); await t.click(400, 405, 3); await wait(250); t.shot('menu'); await t.click(500, 462); await until(() => cmd(t, 'add_to_queue')[0] === 'spotify:track:t1', 'Play next'); await t.key('ctrl+Right'); await until(() => now(t).name === 'Glass', 'and it does');
+    await t.click(732, 35); await wait(900); await t.click(400, 457, 3); await wait(250); t.shot('menu'); await t.click(500, 514); await until(() => cmd(t, 'add_to_queue')[0] === 'spotify:track:t1', 'Play next'); await t.key('ctrl+Right'); await until(() => now(t).name === 'Glass', 'and it does');
     await t.click(436, 35); await wait(400); t.move(640, 600); await t.wheel(1, 6); await wait(700); t.shot('mixes'); await t.click(180, 110); await until(() => t.sent('me/player/play').at(-1)?.[3].uris?.length > 10, 'a mix starts');
     await t.key('ctrl+m'); await wait(900); t.shot('mini-window'); await t.click(987, 713); await wait(300); assert.equal(now(t).playing, false, 'buttons work in the mini window'); await t.key('ctrl+m'); await wait(700); await t.key('F11'); await wait(700); t.shot('big'); await t.key('Escape'); await wait(400);
     await t.click(1093, 35); await wait(500); await t.click(230, 328); await wait(400); await t.click(947, 450); await wait(300); t.shot('sleep'); assert.deepEqual(t.set().size, [1280, 820], 'the mini window does not change the size of the real one'); ok(t); await t.stop();
@@ -112,7 +142,7 @@ const tests = {
     await until(() => t.cmds().some(l => l[0] === 'start'), 'player starts'); await wait(500); t.shot('setup-pair'); writeFileSync(t.dir + '/no-key', ''); writeFileSync(t.dir + '/die', ''); await until(() => !existsSync(t.data + '/soloist/key-saved'), 'a lost key is asked for again');  rmSync(t.dir + '/no-key'); await wait(400); t.shot('setup-again'); await t.click(740, 382); await t.type('solo-key-2'); await t.key('Return'); await until(() => t.cmds().filter(l => l[0] === 'key').length === 2, 'second key'); await wait(700); writeFileSync(t.dir + '/paired', ''); await until(() => cmd(t, 'activate').length, 'paired'); await wait(700); t.shot('setup-done'); ok(t); await t.stop();
   },
   async trouble() {
-    const t = await start({ state: { fail: { 'PUT me/player/play': () => ({ status: 429, error: 'QUOTA_EXCEEDED' }) } } }); await wait(1800); await t.click(DOCK.liked, 35); await wait(900); t.move(300, 230); await t.click(80, 347);
+    const t = await start({ state: { fail: { 'PUT me/player/play': () => ({ status: 429, error: 'QUOTA_EXCEEDED' }) } } }); await wait(1800); await t.click(DOCK.liked, 35); await wait(900); t.move(300, 230); await t.click(80, 399);
     await until(() => cmd(t, 'play').includes('spotify:track:t0'), 'plays even without quota'); assert.equal(cmd(t, 'add_to_queue').length, 0, 'nothing is left behind in the queue'); await wait(500); await t.key('ctrl+Right'); await until(() => cmd(t, 'play').at(-1) === 'spotify:track:t1', 'next song'); await wait(600); await t.click(436, 35); await wait(500); await t.click(836, 321); await until(() => cmd(t, 'add_to_queue')[0] === 'spotify:track:t2', 'and the one after it is handed over shortly before the end');
     writeFileSync(t.dir + '/die', ''); await until(() => t.cmds().some(l => l[0] === 'died'), 'player dies');  await until(() => t.cmds().filter(l => l[0] === 'start').length >= 2, 'and is started again'); ok(t); await t.stop();
     const f = await start({ paired: false }); writeFileSync(f.dir + '/fresh', ''); writeFileSync(f.dir + '/paired', ''); await wait(2500); f.shot('fresh'); await f.click(620, 376); await until(() => f.sent('me/player/play').length, 'with nothing to go on with, the last songs start'); assert.ok(f.sent('me/player/play')[0][3].uris.length > 3); ok(f); await f.stop();

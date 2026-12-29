@@ -5,7 +5,7 @@ native program written in Rust: no browser engine, no Spotify app, no browser ta
 
 ## Install
 
-Run `VOISIFY_2.3.1_x64-setup.exe`. It installs for your user only, so it asks for no administrator rights, and replaces
+Run `VOISIFY_2.4.0_x64-setup.exe`. It installs for your user only, so it asks for no administrator rights, and replaces
 an older VOISIFY if one is there. It asks whether you want a shortcut on the desktop and whether VOISIFY should start together with
 Windows; without a window: `/S /DESKTOP=1 /AUTOSTART=1`. Windows shows "Windows protected your PC" because the file is not code-signed:
 choose **More info**, then **Run anyway**.
@@ -41,13 +41,18 @@ the lyrics open; *Settings, Sound, Lyrics* turns that off. And while Spotify ref
 - **Your library on the left**: Liked Songs, pinned lists, what you played last, then all playlists, artists and albums. The button on top folds it
   out to show names; there, a click on a cover plays, a click on the name opens. With covers only, a click opens and a double click plays.
   *Settings, Layout* turns it off. Spotify does not tell other apps about playlist folders, so lists inside folders appear one by one.
+- **Your playlists, your way**: drag a song to another place, *Add songs* on the playlist's page, or right click any song and *Add to a
+  playlist*. All of it is changed on Spotify too. It works for playlists of your own and for shared ones; Spotify asks for your permission once.
+- **Always up to date**: what you add, move or remove in the Spotify app shows up by itself, at the latest a minute later, while the playlist is open.
+- **Sorting** by title, artist, album, date added or length, remembered per playlist and for Liked Songs. The music follows the order you see;
+  on Spotify the playlist stays as it is.
 - **Mixes for You**: *Heavy rotation*, *Old loves*, *Liked, shuffled* and *Surprise me* are put together by VOISIFY itself, fresh with every click.
 - **Lyrics** (`T`): lit line by line, word by word where the collection knows the words' times. A click on a line jumps there.
 - **Equalizer** (`E`): ten bands, 16 ready-made curves, and volume up to 400 % with a limiter against distortion.
 - **Devices** (`D`): move the music to a phone, TV or speaker of yours, and back to this PC.
 - **Recommended for You**: songs by artists who make music with the ones you play; without any history, what is new in the big genres.
 - **Up next** (`Q`): the whole queue. Click a song to jump to it.
-- **Right click** on any song, album, playlist or artist: play, play next, shuffle, like, pin, go to the album or artist, copy the link.
+- **Right click** on any song, album, playlist or artist: play, play next, shuffle, like, add to a playlist, pin, go to the album or artist, copy the link.
 - **Mini window** (`Ctrl M`): a small player that stays on top of other windows. Games in exclusive fullscreen cover it; borderless ones do not.
 - **Big screen** (`F11` or a click on the cover): only the music, for a second monitor.
 - **Settings**: eight themes or any color, or the color of the song; background, blur, tint; sizes and corners; rows of Home; movement;
@@ -86,7 +91,7 @@ If it still misbehaves, *Settings, Account, Copy report* says what the player di
 
 On Windows, with [Rust](https://rustup.rs) and the Visual Studio C++ build tools: `cargo build --release`.
 On Linux, with `mingw-w64`: `cargo build --release --target x86_64-pc-windows-gnu`.
-The installer: `makensis -DVERSION=2.3.1 -DEXE=<path to voisify.exe> -DOUT=setup.exe installer/voisify.nsi`.
+The installer: `makensis -DVERSION=2.4.0 -DEXE=<path to voisify.exe> -DOUT=setup.exe installer/voisify.nsi`.
 
 | Where | What |
 |---|---|

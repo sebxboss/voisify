@@ -55,6 +55,7 @@ pub struct Settings {
     pub boost: u16, // 100 and more: how far past the player's own maximum
     pub searches: Vec<String>,
     pub lyrics: bool, // may ask lrclib.net
+    pub sorts: std::collections::BTreeMap<String, (u8, bool)>, // how a list is sorted (see spotify::SORTS), and whether downwards
     pub side: u8, // the column on the left: 0 none, 1 covers, 2 with names
 }
 pub const ROWS: [&str; 8] = ["Jump Back In", "Mixes for You", "Recommended for You", "Recently Played", "Your Favorite Artists", "Pinned Playlists", "Most Played", "Made For You"];
@@ -64,7 +65,7 @@ impl Default for Settings {
             client_id: String::new(), signed_in: false, pins: vec![], volume: 60, back: Back::Artwork, blur: 25, tint: 72, brightness: 36, tone: Tone::Song, custom: [0x8B, 0x5C, 0xF6],
             corners: 100, zoom: 100, cover: 100, animate: true, smooth_scroll: true, scroll_speed: 100, rows: ROWS.map(|r| (r.to_string(), true)).to_vec(), mini_on_home: false, mini_volume: true,
             time_left: false, wheel_volume: true, normalize: "auto".into(), exclusive: false, auto_gaming: true, close_to_tray: true, autostart: false, size: [1280, 820],
-            eq_on: false, eq_name: "Flat".into(), eq: [0; 10], eq_own: [0; 10], loud: 100, boost: 100, searches: vec![], lyrics: true, side: 1,
+            eq_on: false, eq_name: "Flat".into(), eq: [0; 10], eq_own: [0; 10], loud: 100, boost: 100, searches: vec![], lyrics: true, sorts: Default::default(), side: 1,
         }
     }
 }

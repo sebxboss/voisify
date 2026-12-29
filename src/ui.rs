@@ -346,11 +346,12 @@ impl App {
         res.clicked()
     }
     /// A song in a list. `plain`: without cover and album, as on an album's own page.
-    pub fn row(&mut self, ui: &Ui, key: &str, r: Rect, n: usize, i: &Item, plain: bool, heart: Option<bool>) -> RowHit {
+    pub fn row(&mut self, ui: &Ui, key: &str, r: Rect, n: usize, i: &Item, plain: bool, heart: Option<bool>, moves: bool) -> RowHit {
         let mut hit = RowHit::None;
-        let over = self.over(ui, r);
-        let bg = ui.interact(r, ui.scope_id().with((key, "row")), Sense::click());
+        let over = self.over(ui, r) && self.drag.is_none();
+        let bg = ui.interact(r, ui.scope_id().with((key, "row")), if moves { Sense::click_and_drag() } else { Sense::click() });
         if bg.double_clicked() { hit = RowHit::Play; }
+        if bg.drag_started_by(egui::PointerButton::Primary) { hit = RowHit::Drag; }
         self.right_click(&bg, i);
         let t = self.fade(ui, (key, "h"), over, 0.15);
         if t > 0. { ui.painter().rect_filled(r, self.round(14.), self.pal.lift().gamma_multiply(t)); }
@@ -467,4 +468,4 @@ pub enum Size { Big, Bar, Tight }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Knob { V, Small, Big }
 #[derive(PartialEq)]
-pub enum RowHit { None, Play, Heart }
+pub enum RowHit { None, Play, Heart, Drag }

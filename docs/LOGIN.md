@@ -173,7 +173,8 @@ The redirect address stands in two places that must agree: `REDIRECT` in `spotif
 | `user-read-recently-played`, `user-top-read` | Jump Back In, Recently Played, Most Played, Favorite Artists |
 | `user-library-read`, `user-library-modify` | Liked Songs and the heart |
 | `user-follow-read` | Artists in Library |
-| `playlist-read-private`, `playlist-read-collaborative` | Your playlists. VOISIFY cannot change them |
+| `playlist-read-private`, `playlist-read-collaborative` | Your playlists |
+| `playlist-modify-private`, `playlist-modify-public` | Moving, adding and taking out songs, only when you do it in VOISIFY. Sign-ins from before 2.4 lack this; Spotify asks for it when you change a playlist for the first time |
 
 If a later version needs another permission, everybody has to connect once more: Spotify does not add permissions to an existing sign-in.
 
