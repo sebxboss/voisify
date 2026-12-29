@@ -18,18 +18,33 @@ async function phone(t, secret = SECRET) {
 }
 const on = (o = {}) => start({ ...o, settings: { phone: KEY, ...o.settings } }), LIST = [0, 1, 2, 4, 5, 6, 7, 8, 9], uri = n => `spotify:track:t${n}`;
 const open = async (p, list, name = '') => { p.rows = []; p.list = null; p.do('open', { list, name }); await until(() => p.list?.list === list && !p.list.busy && p.list, list); };
+/** Stands in for the pipe Discord's program listens on; `no`: what it refuses. */
+async function profile(no) {
+  const dir = mkdtempSync(tmpdir() + '/voisify-discord-'), got = []; process.env.XDG_RUNTIME_DIR = dir;
+  const d = createServer(s => { let buf = Buffer.alloc(0); const say = v => { const x = Buffer.from(JSON.stringify(v)), h = Buffer.alloc(8); h.writeUInt32LE(1, 0); h.writeUInt32LE(x.length, 4); s.write(Buffer.concat([h, x])); };
+    s.on('data', c => { buf = Buffer.concat([buf, c]); while (buf.length >= 8 && buf.length >= 8 + buf.readUInt32LE(4)) { const op = buf.readUInt32LE(0), len = buf.readUInt32LE(4), v = JSON.parse(buf.subarray(8, 8 + len)); buf = buf.subarray(8 + len); got.push([op, v]); say(op === 0 ? { cmd: 'DISPATCH', evt: 'READY' } : no && JSON.stringify(v).includes(no) ? { cmd: v.cmd, nonce: v.nonce, evt: 'ERROR', data: { code: 4000, message: 'child "url" fails' } } : { cmd: v.cmd, nonce: v.nonce }); } }); }).listen(dir + '/discord-ipc-0');
+  return { got, end: () => { d.close(); rmSync(dir, { recursive: true, force: true }); } };
+}
 const tests = {
+  async links() { // "Listen on VOISIFY": the link opens VOISIFY with that song, also when it was closed
+    const { got, end } = await profile('voisify://'), t = await on({ settings: { discord: true, discord_id: '123456789012345678' } }), p = await phone(t); await until(() => p.now, 'news');
+    let c = null; t.again('voisify://track/t5').on('exit', x => { c = x; }); await until(() => p.now.playing && p.now.uri === uri(5), 'the song of the link'); assert.equal(c, 0, 'only one VOISIFY'); t.shot('link');
+    const labels = () => got.filter(g => g[0] === 1 && g[1].args.activity).map(g => g[1].args.activity.buttons.map(b => b.label).join()); await until(() => labels().length === 2, 'shown again'); assert.deepEqual(labels(), ['Listen on VOISIFY,Download VOISIFY', 'Download VOISIFY'], 'refused with its own link, so shown without');
+    for (const bad of ['voisify://track/../me', 'voisify://track/', 'voisify://playlist/p0', 'voisify://track/t6?x=1', 'https://track/t6']) t.again(bad); await wait(1500); assert.equal(p.now.uri, uri(5), 'other links only show the window');
+    t.again('voisify://track/t6/'); await until(() => p.now.uri === uri(6), 'the next link'); await until(() => labels().length === 3, 'next song'); assert.equal(labels()[2], 'Download VOISIFY', 'and does not ask again'); ok(t); await t.stop(); end();
+    const u = await on({ args: ['voisify://track/t3'] }), q = await phone(u); await until(() => q.now?.playing && q.now.uri === uri(3), 'started by the link'); ok(u); await u.stop();
+    const v = await on({ signedIn: false, args: ['voisify://track/t3'] }); await wait(1000); v.shot('link-login'); ok(v); await v.stop();
+  },
   async discord() { // the song on the Discord profile, against a stand-in for the pipe Discord's program listens on
-    const dir = mkdtempSync(tmpdir() + '/voisify-discord-'), got = []; process.env.XDG_RUNTIME_DIR = dir;
-    const d = createServer(s => { let buf = Buffer.alloc(0); const say = v => { const x = Buffer.from(JSON.stringify(v)), h = Buffer.alloc(8); h.writeUInt32LE(1, 0); h.writeUInt32LE(x.length, 4); s.write(Buffer.concat([h, x])); };
-      s.on('data', c => { buf = Buffer.concat([buf, c]); while (buf.length >= 8 && buf.length >= 8 + buf.readUInt32LE(4)) { const op = buf.readUInt32LE(0), len = buf.readUInt32LE(4), v = JSON.parse(buf.subarray(8, 8 + len)); buf = buf.subarray(8 + len); got.push([op, v]); say(op === 0 ? { cmd: 'DISPATCH', evt: 'READY' } : { cmd: v.cmd, nonce: v.nonce }); } }); }).listen(dir + '/discord-ipc-0');
+    const { got, end } = await profile();
     const t = await on({ settings: { discord: true, discord_id: '123456789012345678' } }); await wait(1800); const p = await phone(t); await until(() => p.now, 'news'); assert.equal(got.length, 0, 'nothing plays, so Discord is left alone');
     const last = () => got.at(-1)?.[1].args?.activity, shown = () => got.filter(g => g[0] === 1 && g[1].args.activity).map(g => g[1].args.activity);
     await open(p, 'spotify:playlist:p0'); p.do('play', { list: 'spotify:playlist:p0', n: 1, uri: uri(1) }); await until(() => p.now.playing && p.now.uri === uri(1), 'playing'); const a = await until(last, 'on the profile'); assert.deepEqual(got[0], [0, { v: 1, client_id: '123456789012345678' }]); assert.equal(a.type, 2); assert.equal(a.details, p.now.name); assert.ok(a.state.length > 1);
-    assert.equal(a.assets.large_text, 'Created by SebX'); assert.ok(a.assets.large_image.startsWith('http')); assert.deepEqual(a.buttons, [{ label: 'Download VOISIFY', url: 'https://github.com/sebxboss/voisify/releases/latest' }]); assert.ok(Math.abs(a.timestamps.end - a.timestamps.start - p.now.ms) < 2);
+    assert.equal(a.assets.large_text, 'VOISIFY, made by SebX'); assert.ok(a.assets.large_image.startsWith('http')); assert.equal(a.status_display_type, 2);
+    const get = 'https://github.com/sebxboss/voisify/releases/latest', song = 'https://open.spotify.com/track/t1'; assert.deepEqual(a.buttons, [{ label: 'Listen on VOISIFY', url: 'voisify://track/t1' }, { label: 'Download VOISIFY', url: get }]); assert.equal(a.details_url, song); assert.equal(a.assets.small_url, get); for (const [u, k] of [[a.state_url, 'artist'], [a.assets.large_url, 'album']]) assert.match(u, new RegExp(`^https://open\\.spotify\\.com/${k}/[A-Za-z0-9]+$`)); assert.ok(Math.abs(a.timestamps.end - a.timestamps.start - p.now.ms) < 2);
     await wait(1500); p.do('toggle'); await until(() => got.at(-1)[1].cmd === 'SET_ACTIVITY' && !last(), 'a pause takes it away');
     p.do('toggle'); await until(last, 'and play brings it back'); p.do('next'); await until(() => shown().at(-1).details !== a.details, 'the next song');
-    t.shot('discord-home'); await t.click(1093, 35); await wait(400); await t.click(180, 387); await wait(1200); t.shot('discord-settings'); ok(t); await t.stop(); d.close(); rmSync(dir, { recursive: true, force: true });
+    t.shot('discord-home'); await t.click(1093, 35); await wait(400); await t.click(180, 387); await wait(1200); t.shot('discord-settings'); ok(t); await t.stop(); end();
   },
   async control() { // everything the player's buttons do
     const t = await on({ mixed: true }); await wait(1800); const p = await phone(t); await until(() => p.now && p.next && p.addresses, 'the first news'); assert.equal(p.now.trouble, ''); assert.equal(p.now.colors.length, 4);

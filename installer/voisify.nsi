@@ -1,4 +1,4 @@
-; makensis -DVERSION=2.6.0 -DEXE=path\to\voisify.exe -DOUT=setup.exe voisify.nsi
+; makensis -DVERSION=2.6.1 -DEXE=path\to\voisify.exe -DOUT=setup.exe voisify.nsi
 ; For one user, without administrator rights. Same folder, shortcuts and entry in "Installed apps" as VOISIFY 1.x, so it replaces it.
 Unicode true
 SetCompressor /SOLID lzma
@@ -6,6 +6,7 @@ SetCompressor /SOLID lzma
 !include FileFunc.nsh
 !include LogicLib.nsh
 !include nsDialogs.nsh
+!define LINKS "Software\Classes\voisify"
 !define UNINST "Software\Microsoft\Windows\CurrentVersion\Uninstall\VOISIFY"
 !define DATA "$LOCALAPPDATA\app.voisify.desktop"
 !define RUN "Software\Microsoft\Windows\CurrentVersion\Run"
@@ -121,6 +122,10 @@ Section
     DeleteRegValue HKCU "${RUN}" "VOISIFY"
   ${EndIf}
   WriteRegStr HKCU "Software\VOISIFY\VOISIFY" "" "$INSTDIR"
+  WriteRegStr HKCU "${LINKS}" "" "URL:VOISIFY" ; "Listen on VOISIFY" on Discord: voisify://track/...
+  WriteRegStr HKCU "${LINKS}" "URL Protocol" ""
+  WriteRegStr HKCU "${LINKS}\DefaultIcon" "" '"$INSTDIR\voisify.exe"'
+  WriteRegStr HKCU "${LINKS}\shell\open\command" "" '"$INSTDIR\voisify.exe" "%1"'
   WriteRegStr HKCU "${UNINST}" "DisplayName" "VOISIFY"
   WriteRegStr HKCU "${UNINST}" "DisplayIcon" '"$INSTDIR\voisify.exe"'
   WriteRegStr HKCU "${UNINST}" "DisplayVersion" "${VERSION}"
@@ -143,6 +148,7 @@ Section Uninstall
   Delete "$SMPROGRAMS\VOISIFY.lnk"
   Delete "$DESKTOP\VOISIFY.lnk"
   DeleteRegKey HKCU "${UNINST}"
+  DeleteRegKey HKCU "${LINKS}"
   DeleteRegKey HKCU "Software\VOISIFY\VOISIFY"
   DeleteRegKey /ifempty HKCU "Software\VOISIFY"
   DeleteRegValue HKCU "${RUN}" "VOISIFY"

@@ -661,6 +661,11 @@ impl App {
     }
     pub fn seen(&mut self, on: bool) { self.visible = on; self.tune(); if on { self.liked(); if self.looked.is_none_or(|t| t.elapsed() > Duration::from_secs(60)) { self.look_at = Some(Instant::now()); } } else { self.remember(); } }
 
+    /// Someone chose "Listen on VOISIFY" on a Discord profile.
+    pub fn linked(&mut self, id: String) {
+        if !self.set.signed_in { self.say("Connect Spotify first, then choose the song on Discord again."); return; }
+        self.job(move |s| { let t = s.track(&id); Box::new(move |a| match t { Ok(i) => a.play(Play::songs(&[i], 0)), Err(e) => { a.failed(&e); a.say(e.text); } }) });
+    }
     /// Everything that starts music goes through here and plays on this PC. The newest click wins.
     pub fn play(&mut self, p: Play) { self.keep_search(); self.begin(p, 0.); }
     fn begin(&mut self, p: Play, ms: f64) {

@@ -153,8 +153,9 @@ impl App {
         if self.phones.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(10)) {
             self.phones.asked = Some(Instant::now());
             self.job(|_| { let l = addresses(); Box::new(move |a| if a.phones.code.as_ref().is_none_or(|c| c.0 != l) {
+                // a screen has no scratches: larger dots help a camera more than spare ones
                 let t = format!("voisify://pair?k={}&p={}&a={}", a.set.phone, port(), l.join(","));
-                a.phones.code = qrcodegen::QrCode::encode_text(&t, qrcodegen::QrCodeEcc::Medium).ok().map(|q| (l, Rc::new(q)));
+                a.phones.code = qrcodegen::QrCode::encode_text(&t, qrcodegen::QrCodeEcc::Low).ok().map(|q| (l, Rc::new(q)));
             }) });
         }
         self.phones.code.as_ref().map(|c| c.1.clone())

@@ -10,11 +10,11 @@ mod os;
 mod os_sound;
 
 use app::{App, Source, Win};
-use std::{io::{Read, Write}, net::{TcpListener, TcpStream}, num::NonZeroU32, sync::Arc, time::{Duration, Instant}};
+use std::{io::{BufRead, BufReader, Read, Write}, net::{TcpListener, TcpStream}, num::NonZeroU32, sync::Arc, time::{Duration, Instant}};
 use winit::{application::ApplicationHandler, dpi::{LogicalSize, PhysicalPosition, PhysicalSize}, event::{ElementState, MouseButton, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}, window::{CursorIcon, Fullscreen, ResizeDirection, Window, WindowId, WindowLevel}};
 
 #[derive(Debug)]
-enum Call { Wake, Show, Act(&'static str), Fullscreen(bool) }
+enum Call { Wake, Show, Song(String), Act(&'static str), Fullscreen(bool) }
 type Surface = softbuffer::Surface<Arc<Window>, Arc<Window>>;
 
 struct Shell {
@@ -30,20 +30,26 @@ fn hwnd(_w: &Window) -> isize {
 }
 fn port() -> u16 { if cfg!(debug_assertions) { if let Some(p) = std::env::var("VOISIFY_TEST_PORT").ok().and_then(|p| p.parse().ok()) { return p; } } 43128 }
 const LEAST: LogicalSize<f64> = LogicalSize::new(900., 600.);
+/// The song that a link such as voisify://track/4uLU6hMCjMI75M1A2tKUQC means. It can come from any web page, so nothing else in it counts.
+fn linked(t: &str) -> Option<String> {
+    let id = t.strip_prefix("voisify://track/")?.trim_end_matches('/');
+    (!id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| id.into())
+}
 /// Only one VOISIFY at a time: a second start brings the first one to the front.
-fn alone(proxy: EventLoopProxy<Call>) -> bool {
+fn alone(proxy: EventLoopProxy<Call>, song: &Option<String>) -> bool {
     if let Ok(l) = TcpListener::bind(("127.0.0.1", port())) {
         std::thread::spawn(move || for mut s in l.incoming().flatten() {
             let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
-            let mut b = [0; 12];
-            if s.read_exact(&mut b).is_ok() && &b == b"VOISIFY show" { let _ = s.write_all(b"ok"); let _ = proxy.send_event(Call::Show); }
+            let mut t = String::new();
+            if BufReader::new(&s).take(99).read_line(&mut t).is_err() { continue; }
+            if let Some(t) = t.strip_prefix("VOISIFY show") { let _ = s.write_all(b"ok"); let _ = proxy.send_event(linked(t.trim()).map_or(Call::Show, Call::Song)); }
         });
         return true;
     }
     let ask = || -> Option<bool> {
         let mut s = TcpStream::connect(("127.0.0.1", port())).ok()?;
         s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
-        s.write_all(b"VOISIFY show").ok()?;
+        s.write_all(format!("VOISIFY show {}\n", song.as_ref().map_or(String::new(), |s| discord::link(s))).as_bytes()).ok()?;
         let mut b = [0; 2];
         s.read_exact(&mut b).ok()?;
         Some(&b == b"ok")
@@ -54,7 +60,9 @@ fn alone(proxy: EventLoopProxy<Call>) -> bool {
 fn main() {
     let events = EventLoop::<Call>::with_user_event().build().expect("no display");
     let proxy = events.create_proxy();
-    if !alone(proxy.clone()) { return; }
+    let song = std::env::args().find_map(|a| linked(&a));
+    if !alone(proxy.clone(), &song) { return; }
+    if let Some(s) = song { let _ = proxy.send_event(Call::Song(s)); } // waits until the window is there
     let p = proxy.clone();
     std::thread::spawn(move || { let mut was = false; loop { std::thread::sleep(Duration::from_secs(3)); let now = os::fullscreen_app_in_front(); if now != was { was = now; if p.send_event(Call::Fullscreen(now)).is_err() { return; } } } });
     let hidden = std::env::args().any(|a| a == "--tray");
@@ -262,6 +270,7 @@ impl ApplicationHandler<Call> for Shell {
         match c {
             Call::Wake => { if self.hidden { if let Some(a) = &mut self.app { a.tick(); } } self.redraw(); }
             Call::Show => self.show(),
+            Call::Song(id) => { self.show(); if let Some(a) = &mut self.app { a.linked(id); } }
             Call::Act(a) => self.act(a),
             Call::Fullscreen(on) => { if let Some(a) = &mut self.app { a.fullscreen(on); } self.redraw(); }
         }

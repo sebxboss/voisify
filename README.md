@@ -10,7 +10,7 @@ An iPhone can be the remote control for VOISIFY on the PC: **[docs/IPHONE.md](do
 
 ## Install
 
-Run `VOISIFY_2.6.0_x64-setup.exe`. It installs for your user only, so it asks for no administrator rights, and replaces
+Run `VOISIFY_2.6.1_x64-setup.exe`. It installs for your user only, so it asks for no administrator rights, and replaces
 an older VOISIFY if one is there. It asks whether you want a shortcut on the desktop and whether VOISIFY should start together with
 Windows; without a window: `/S /DESKTOP=1 /AUTOSTART=1`. Windows shows "Windows protected your PC" because the file is not code-signed:
 choose **More info**, then **Run anyway**.
@@ -63,7 +63,7 @@ the lyrics open; *Settings, Sound, Lyrics* turns that off. And while Spotify ref
 - **Mini window** (`Ctrl M`): a small player that stays on top of other windows. Games in exclusive fullscreen cover it; borderless ones do not.
 - **Big screen** (`F11` or a click on the cover): only the music, for a second monitor.
 - **iPhone remote**: a small native iPhone app that controls the music on this PC over your own Wi-Fi. Off until you switch it on in *Settings, iPhone remote*.
-- **On Discord**: your profile says "Listening to VOISIFY", with the song, its cover, "Created by SebX" and a download button. Off until you switch it on, see below.
+- **On Discord**: your profile shows the song, its cover and time bar, "VOISIFY, made by SebX", a **Listen on VOISIFY** button that plays the song in VOISIFY on the PC of whoever clicks it, and a **Download VOISIFY** button. Title, artist and cover lead to their pages on the web, and the member list says "Listening to" the song. Off until you switch it on, see below.
 - **Settings**: eight themes or any color, or the color of the song; background, blur, tint; sizes and corners; rows of Home; movement;
   equal loudness, exclusive sound, sleep timer; Gaming Mode, tray, start with Windows.
 
@@ -73,6 +73,8 @@ the lyrics open; *Settings, Sound, Lyrics* turns that off. And while Spotify ref
 2. Optional: give it [the VOISIFY logo](brand/discord.png) as its icon.
 3. Copy the **Application ID** (it is not a secret).
 4. In VOISIFY: *Settings, Games and Windows, Show on Discord*, then paste the ID.
+
+**Listen on VOISIFY** is for friends who have VOISIFY 2.6.1 or newer on their PC (and Spotify Premium, like everyone). For everyone else there is **Download VOISIFY**.
 
 Discord's program has to be open on the same PC, and it shows the activity only if *Activity Privacy* in Discord's settings allows it. VOISIFY talks to it
 directly on your PC; nothing goes to VOISIFY's makers, and Discord gets the song's title, artists and cover.
@@ -110,7 +112,7 @@ If it still misbehaves, *Settings, Account, Copy report* says what the player di
 
 On Windows, with [Rust](https://rustup.rs) and the Visual Studio C++ build tools: `cargo build --release`.
 On Linux, with `mingw-w64`: `cargo build --release --target x86_64-pc-windows-gnu`.
-The installer: `makensis -DVERSION=2.6.0 -DEXE=<path to voisify.exe> -DOUT=setup.exe installer/voisify.nsi`.
+The installer: `makensis -DVERSION=2.6.1 -DEXE=<path to voisify.exe> -DOUT=setup.exe installer/voisify.nsi`.
 
 | Where | What |
 |---|---|

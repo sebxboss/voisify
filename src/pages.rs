@@ -1173,7 +1173,7 @@ impl App {
                 line!("Mini window", "A small player that stays on top of other windows. Ctrl M switches back and forth.", h, { if self.button(ui, "trysmall", pos2(end - 82., y + h / 2. - 21.), "Try it", None, true).1 { self.wins.push(Win::Small); } });
                 line!("Big screen", "Only the music, for a second monitor. F11 or a click on the cover.", h, { if self.button(ui, "trybig", pos2(end - 82., y + h / 2. - 21.), "Try it", None, true).1 { self.big_screen(); } });
                 panel!();
-                toggle!("Show on Discord", "Your profile says “Listening to VOISIFY” with the song and its cover while music plays on this PC, and links to the download.", discord);
+                toggle!("Show on Discord", "While music plays on this PC, your profile shows the song and its cover, with a button to listen to it on VOISIFY and one to download VOISIFY.", discord);
                 if self.set.discord {
                     let good = crate::discord::is_id(&self.set.discord_id);
                     let said = if !good { "17 to 20 digits, from your application on Discord’s page." } else if self.discord.said.is_empty() { "Shows up as soon as a song plays." } else { &self.discord.said }.to_string();
@@ -1214,23 +1214,24 @@ impl App {
                     let ppp = ui.ctx().pixels_per_point();
                     if let Some(q) = code {
                         let n = q.size() + 8;
-                        let dot = (236. * ppp / n as f32).floor().max(2.) / ppp;
+                        let dot = (248. * ppp / n as f32).floor().max(2.) / ppp;
                         let r = Rect::from_min_size(pos2((x * ppp).round() / ppp, (y * ppp).round() / ppp), Vec2::splat(dot * n as f32));
                         ui.painter().rect_filled(r, self.round(14.), Color32::WHITE);
                         let mut m = Mesh::default();
                         for v in 0..q.size() { for u in 0..q.size() { if q.get_module(u, v) { m.add_colored_rect(Rect::from_min_size(r.min + vec2((u + 4) as f32 * dot, (v + 4) as f32 * dot), Vec2::splat(dot)), Color32::BLACK); } } }
                         ui.painter().add(m);
                     } else { ui.ctx().request_repaint_after(Duration::from_millis(100)); }
-                    let (tx, tw) = (x + 270., w - 270.);
-                    let mut ty = y + 2.;
-                    for (n, t) in ["Install VOISIFY on your iPhone.", "Open the iPhone’s Camera and point it at this code.", "Tap “Open in VOISIFY”. If the iPhone or Windows asks about the local network, allow it."].iter().enumerate() {
-                        self.step(ui, n + 1, tx, ty);
-                        ty += para(ui, pos2(tx + 26., ty), t, 14., W::R, self.pal.text, tw - 26., 1.45) + 14.;
+                    let (tx, tw) = (x + 278., w - 278.);
+                    self.step(ui, 1, tx, y);
+                    let mut ty = self.words(ui, "getphone", tx + 26., y, tw - 26., &[("Install the VOISIFY app on your iPhone first: ", ""), ("how to install it", "https://github.com/sebxboss/voisify/blob/main/docs/IPHONE.md#install"), (". Without the app, the camera finds “no usable data” in this code.", "")]) + 12.;
+                    for (n, t) in ["Open the iPhone’s Camera and point it at this code.", "Tap “Open in VOISIFY”. If the iPhone or Windows asks about the local network, allow it."].iter().enumerate() {
+                        self.step(ui, n + 2, tx, ty);
+                        ty += para(ui, pos2(tx + 26., ty), t, 14., W::R, self.pal.text, tw - 26., 1.45) + 12.;
                     }
                     let c = self.phones.count();
                     ty += 4. + para(ui, pos2(tx, ty + 4.), match c { 0 => "Waiting for your iPhone…", 1 => "Your iPhone is connected.", _ => "Your iPhones are connected." }, 14., W::M, self.pal.lavender, tw, 1.45);
                     para(ui, pos2(tx, ty + 8.), "The code works like a key. Switching this off and on again makes a new one, and every iPhone has to scan it anew.", 12.5, W::R, self.pal.muted, tw, 1.45);
-                    y += 236. + 24.;
+                    y += 248. + 24.;
                 }
             }
             _ => {

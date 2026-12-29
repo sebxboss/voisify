@@ -66,6 +66,7 @@ export function fake(state = {}) {
     if ((m = path.match(/^playlists\/p(\d+)$/))) return { ...list(+m[1]), snapshot_id: `v${kept(+m[1]).v}`, items: { total: kept(+m[1]).songs.length } };
     if ((m = path.match(/^playlists\/p(\d+)\/items$/))) return method !== 'GET' ? change(+m[1], method, body) : page(kept(+m[1]).songs.map(i => i == null ? { item: null } : { added_at: new Date(Date.UTC(2026, 0, 1 + i * 37 % 120)).toISOString(), [i % 2 ? 'item' : 'track']: track(i) }), q);
     if ((m = path.match(/^albums\/al(\d+)$/))) return { ...album(+m[1]), tracks: { items: range(9, i => track(i + 4)), next: null } };
+    if ((m = path.match(/^tracks\/t(\d+)$/))) return track(+m[1]);
     if ((m = path.match(/^artists\/ar(\d+)$/))) return artist(+m[1]);
     if (/^artists\/ar\d+\/albums$/.test(path)) return { items: range(5, album, +path.match(/\d+/)[0] % 7) };
     return { status: 404, error: `unmocked ${method} ${path}` };

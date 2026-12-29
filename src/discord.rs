@@ -21,12 +21,28 @@ fn fit(s: &str) -> String {
     while t.encode_utf16().count() < 2 { t.push('\u{200b}'); }
     t
 }
+/// Spotify's own page of a song, artist or album. What has no number there (a file from the PC) gets no link.
+fn web(kind: &str, id: &str) -> Option<String> { (!id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| format!("https://open.spotify.com/{kind}/{id}")) }
+/// Opens VOISIFY with a song on every PC that has it: the installer tells Windows whose links these are.
+pub fn link(id: &str) -> String { format!("voisify://track/{id}") }
 fn activity(i: &Item, start: f64) -> Value {
-    let mut a = json!({ "type": 2, "details": fit(&i.name), "timestamps": { "start": start as u64, "end": (start + i.ms as f64) as u64 }, // both times make the bar
-        "assets": { "large_image": LOGO, "large_text": "Created by SebX" }, "buttons": [{ "label": "Download VOISIFY", "url": DOWNLOAD }] });
+    let id = i.uri.strip_prefix("spotify:track:").unwrap_or_default();
+    let song = web("track", id);
+    let mut buttons: Vec<Value> = song.iter().map(|_| json!({ "label": "Listen on VOISIFY", "url": link(id) })).collect();
+    buttons.push(json!({ "label": "Download VOISIFY", "url": DOWNLOAD })); // Discord takes two; this one stays at the bottom
+    let mut a = json!({ "type": 2, "status_display_type": 2, // the member list says "Listening to <song>"
+        "details": fit(&i.name), "timestamps": { "start": start as u64, "end": (start + i.ms as f64) as u64 }, // both times make the bar
+        "assets": { "large_image": LOGO, "large_text": "VOISIFY, made by SebX" }, "buttons": buttons });
+    if let Some(u) = song { a["details_url"] = json!(u); }
     let by = i.by();
     if !by.is_empty() { a["state"] = json!(fit(&by)); }
-    if let Some(u) = i.image(300.).filter(|u| u.len() <= 256) { a["assets"]["large_image"] = json!(u); a["assets"]["small_image"] = json!(LOGO); a["assets"]["small_text"] = json!("VOISIFY by SebX"); }
+    if let Some(u) = i.artists.first().and_then(|x| web("artist", &x.1)) { a["state_url"] = json!(u); }
+    if let Some(u) = i.image(300.).filter(|u| u.len() <= 256) {
+        let art = &mut a["assets"];
+        art["large_image"] = json!(u);
+        if let Some(u) = web("album", &i.album.1) { art["large_url"] = json!(u); }
+        art["small_image"] = json!(LOGO); art["small_text"] = json!("Download VOISIFY"); art["small_url"] = json!(DOWNLOAD);
+    }
     a
 }
 
@@ -54,22 +70,32 @@ impl App {
 
 /// Shows the newest wish. Discord takes 5 in 20 seconds, so a quick series of clicks is let to settle first.
 fn run(id: &str, from: Receiver<Option<Value>>, say: impl Fn(String)) {
-    let (mut line, mut want, mut last, mut again) = (None::<Line>, None, None::<Instant>, false);
+    let (mut line, mut want, mut last, mut again, mut plain) = (None::<Line>, None::<Value>, None::<Instant>, false, false);
     loop {
         if again { match from.recv_timeout(Duration::from_secs(15)) { Ok(w) => want = w, Err(RecvTimeoutError::Timeout) => {} Err(_) => return } } else { let Ok(w) = from.recv() else { return }; want = w; }
         let ready = (Instant::now() + Duration::from_millis(700)).max(last.map_or(Instant::now(), |t| t + Duration::from_secs(4)));
         loop { match from.recv_timeout(ready.saturating_duration_since(Instant::now())) { Ok(w) => want = w, Err(RecvTimeoutError::Timeout) => break, Err(_) => return } }
         again = false;
         if want.is_none() { if let Some(mut l) = line.take() { let _ = l.show(None); last = Some(Instant::now()); } say(String::new()); continue; } // nothing stays open while nothing plays
-        let mut r = match &mut line { Some(l) => l.show(want.as_ref()), None => Err(No::Gone) };
-        if matches!(r, Err(No::Gone)) { line = None; r = Line::open(id).and_then(|mut l| { l.show(want.as_ref())?; line = Some(l); Ok(()) }); } // shortcut: that Discord was restarted shows only at the next song
+        let only_web = |w: &mut Option<Value>| if let Some(b) = w.as_mut().and_then(|w| w["buttons"].as_array_mut()) { b.retain(|b| b["url"].as_str().is_some_and(|u| u.starts_with("https:"))); };
+        if plain { only_web(&mut want); }
+        let mut r = put(id, &mut line, want.as_ref());
+        if matches!(r, Err(No::Said(_))) && !plain { only_web(&mut want); r = put(id, &mut line, want.as_ref()); plain = r.is_ok(); } // should Discord ever not take VOISIFY's own links, the song is still shown
         last = Some(Instant::now());
         say(match r {
             Ok(()) => "On your Discord profile now.".into(),
             Err(No::Gone) => { again = true; "Discord is not open on this PC. VOISIFY keeps looking for it.".into() }
-            Err(No::Said(t)) => { line = None; format!("Discord refused it: {t}") }
+            Err(No::Said(t)) => format!("Discord refused it: {t}"),
         });
     }
+}
+
+fn put(id: &str, line: &mut Option<Line>, a: Option<&Value>) -> Result<(), No> {
+    if let Some(mut l) = line.take() { match l.show(a) { Err(No::Gone) => {} r => { if r.is_ok() { *line = Some(l); } return r; } } } // shortcut: that Discord was restarted shows only at the next song
+    let mut l = Line::open(id)?;
+    l.show(a)?;
+    *line = Some(l);
+    Ok(())
 }
 
 #[cfg(windows)]

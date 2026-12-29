@@ -25,7 +25,7 @@ AltStore signs the app again when AltServer runs on the PC and both are in the s
 ## Connect
 
 1. On the PC: *Settings, iPhone remote*, switch it on. If Windows asks about the network, allow **private networks**.
-2. Open the iPhone's Camera, point it at the code and tap *Open in VOISIFY*.
+2. With the app installed, open the iPhone's Camera, point it at the code and tap *Open in VOISIFY*.
 3. Allow the local network when the iPhone asks.
 
 From then on it connects by itself whenever you open it, also while VOISIFY is in the tray.
@@ -41,6 +41,7 @@ It works while it is open. iOS ends connections of apps in the background, so th
 
 ## When it does not connect
 
+- **The camera says "No usable data found"** or shows nothing to tap: the VOISIFY app is not on this iPhone yet. Only the app can read the code, so do [Install](#install) first.
 - **"Looking for VOISIFY on your PC…"**: VOISIFY has to run on the PC, and both have to be in the same Wi-Fi without a VPN. Guest networks often keep devices apart.
 - On the iPhone, *Settings, Privacy & Security, Local Network*: VOISIFY has to be on.
 - On the PC, *Windows Security, Firewall, Allow an app through firewall*: VOISIFY needs a tick for the kind of network you use. Windows treats many home Wi-Fis as *Public*;
