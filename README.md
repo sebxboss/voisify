@@ -114,6 +114,8 @@ The installer: `makensis -DVERSION=2.5.0 -DEXE=<path to voisify.exe> -DOUT=setup
 | `src/lyrics.rs` | lyrics from lrclib.net |
 | `src/find.rs` | search without Spotify's search |
 | `src/store.rs` | settings, and taking them over from 1.x |
+| `src/phone.rs`, `ios/` | the iPhone remote: the PC's side and the app |
+| `android/` | VOISIFY for Android |
 | `tests/` | `cargo test`, and `node tests/native.mjs`, and `node tests/music.mjs`, which run the real program on Linux against a fake Spotify and a fake player with bad habits (needs Xvfb, xdotool, ImageMagick, Playwright). `tests/sound.sh` plays a tone through the equalizer in Wine and measures what comes out |
 | `legacy/` | VOISIFY 1.4.0, the version with the browser engine, and `tools/art.py`, which made the icons, haze and installer art from `brand/logo-original.jpg` |
 
