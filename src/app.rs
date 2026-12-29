@@ -25,6 +25,8 @@ impl Play {
     pub fn songs(items: &[Item], from: usize) -> Self { Play { songs: items.iter().skip(from).take(1000).map(|t| t.uri.clone()).collect(), first: items.get(from).cloned(), rest: items.iter().skip(from + 1).take(99).cloned().collect(), ..Default::default() } }
     /// The songs from place `n` of a sorted list on.
     pub fn sorted(items: &[Item], order: &[u32], n: usize) -> Self { Play::songs(&order.iter().skip(n).take(1000).map(|o| items[*o as usize].clone()).collect::<Vec<_>>(), 0) }
+    /// The songs from place `n` of a page on, in the order it shows: with `order` a sorted one, otherwise the way Spotify has the list (`context`).
+    pub fn listed(context: Option<&str>, items: &[Item], order: Option<&[u32]>, n: usize) -> Self { match (order, context) { (Some(o), _) => Play::sorted(items, o, n), (_, Some(c)) => Play::within(c, items, n), _ => Play::songs(items, n) } }
     pub fn within(context: &str, items: &[Item], n: usize) -> Self { Play { context: context.into(), at: Some(items[n].at), ..Play::songs(items, n) } }
 }
 /// A start that has not been heard yet. The first route is Spotify's servers (they know lists and places in them), the second the player itself.
@@ -93,7 +95,7 @@ pub struct App {
     rested: bool, since: Option<Instant>, tell_at: Option<(Instant, u64)>, rest_at: Option<Instant>,
     pub devices: Vec<Device>, pub devices_open: bool, pub devices_said: Option<String>, devices_at: Option<Instant>,
     pub words: Option<(String, Words)>, pub words_at: Scroll, pub words_free: Option<Instant>, pub big_words: bool,
-    pub side: crate::side::Side, pub queue: bool, pub queue_at: Scroll, pub menu: Option<(egui::Pos2, Item, u64)>, pub small: bool, pub face: Option<Face>, pub flight: Option<Flight>, pub focused: bool, pub entered: Instant, pub section: usize, pub sleep: Option<(u32, Instant)>, pub mixing: Option<usize>, mixed: Option<(bool, Instant)>, line: Line, leftover: Vec<(String, Option<Instant>)>, pub no_liked: bool, pub menu_play: Option<(u64, Play)>,
+    pub side: crate::side::Side, pub queue: bool, pub queue_at: Scroll, pub menu: Option<(egui::Pos2, Item, u64)>, pub small: bool, pub face: Option<Face>, pub flight: Option<Flight>, pub focused: bool, pub entered: Instant, pub section: usize, pub sleep: Option<(u32, Instant)>, pub mixing: Option<usize>, mixed: Option<(bool, Instant)>, line: Line, leftover: Vec<(String, Option<Instant>)>, pub phones: crate::phone::Phones, pub no_liked: bool, pub menu_play: Option<(u64, Play)>,
 }
 
 impl App {
@@ -119,10 +121,11 @@ impl App {
             gaming: false, by_game: false, toast: None, me: None, tab: 0, filter: String::new(), sorted: None, drag: None, edits: Default::default(), editing: false, wish: None, back_at: None, find: Search::new(), palette: None, login_error: String::new(), login_wait: false, key: String::new(), hold: None,
             asked: Default::default(), known: HashMap::new(), looked: None, wins: vec![], maximized: false, focus: None, visible: true, spare: 0, hero_end: 250., key_hint: false, wishes: false,
             rested: false, since: None, tell_at: None, rest_at: None, devices: vec![], devices_open: false, devices_said: None, devices_at: None, words: None, words_at: Scroll::default(), words_free: None, big_words: false,
-            side: Default::default(), queue: false, queue_at: Scroll::default(), menu: None, small: false, face: None, flight: None, focused: true, entered: Instant::now(), section: 0, sleep: None, mixing: None, mixed: None, line: Line::default(), leftover: vec![], no_liked: false, menu_play: None,
+            side: Default::default(), queue: false, queue_at: Scroll::default(), menu: None, small: false, face: None, flight: None, focused: true, entered: Instant::now(), section: 0, sleep: None, mixing: None, mixed: None, line: Line::default(), leftover: vec![], phones: Default::default(), no_liked: false, menu_play: None,
         };
         a.job(|api| { images::sweep(); api.sweep(); Box::new(|_| {}) });
         a.recall();
+        a.phone_start();
         if a.set.signed_in { a.enter(); } else { a.view = View::Login; }
         a
     }
@@ -130,6 +133,8 @@ impl App {
         let (api, done, wake) = (self.api.clone(), self.done.clone(), self.wake.clone());
         let _ = self.work.send(Box::new(move || { let _ = done.send(f(&api)); wake(); }));
     }
+    /// For other threads: whatever they hand over is done here, one after the other.
+    pub fn sender(&self) -> impl Fn(Then) + Send + Sync + 'static { let (done, wake) = (Mutex::new(self.done.clone()), self.wake.clone()); move |t| { let _ = done.lock().unwrap().send(t); wake(); } }
     /// Like `job`, for what can take very long: music must never wait for it.
     fn aside(&self, f: impl FnOnce(&Api) -> Then + Send + 'static) {
         let (api, done, wake) = (self.api.clone(), self.done.clone(), self.wake.clone());
@@ -171,6 +176,7 @@ impl App {
         }
         if let Some(t) = self.next_own() { next = next.min(t); }
         if let Some(t) = self.player.due() { next = next.min(t.saturating_duration_since(Instant::now()) + Duration::from_millis(5)); self.wishes = true; } else if self.wishes { self.wishes = false; self.refresh(); }
+        if let Some(t) = self.phone_tick() { next = next.min(t); }
         next
     }
 
@@ -270,6 +276,11 @@ impl App {
         let since = s.checked.map_or(Duration::MAX, |t| t.elapsed());
         let every = if new > s.checked { engine::beat() } else { engine::beat() * 6 };
         if since < every { ui.ctx().request_repaint_after(every - since); return; }
+        self.check(what);
+    }
+    /// Asks whether a list has changed since it was read, and reads it again if so.
+    pub fn check(&mut self, what: &What) {
+        let Some(s) = self.slots.get_mut(what) else { return };
         s.checked = Some(Instant::now());
         let (w, turn) = (what.clone(), s.turn);
         self.job(move |api| { let r = api.version(&w); Box::new(move |a| {
@@ -601,10 +612,12 @@ impl App {
     pub fn claimed_again(&mut self) { self.claimed = false; }
     /// Whether the song is liked. Asked once per song and remembered, and only while somebody can see the heart.
     fn liked(&mut self) {
+        if self.visible || self.phones.count() > 0 { self.liked_now(); }
+    }
+    pub fn liked_now(&mut self) {
         let uri = self.now.item.uri.clone();
         if !uri.starts_with("spotify:track:") || !self.set.signed_in { return; }
         if let Some(on) = self.likes.get(&uri) { self.now.liked = Some(*on); return; }
-        if !self.visible { return; }
         self.job(move |api| { let r = api.call("GET", "me/library/contains", &[("uris", uri.clone())], None).ok(); Box::new(move |a| if let Some(on) = r.and_then(|v| v[0].as_bool()) { a.like_known(&uri, on); }) });
     }
     fn like_known(&mut self, uri: &str, on: bool) {

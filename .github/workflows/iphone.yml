@@ -1,0 +1,21 @@
+# Builds the iPhone app on one of GitHub's Macs. The .ipa and the pictures are at the bottom of the run's page.
+name: iPhone
+on:
+  workflow_dispatch:
+  push:
+    paths: ['ios/**', 'Cargo.toml', '.github/workflows/iphone.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 ios/build.py "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v4
+        with: { name: VOISIFY-iPhone, path: '${{ runner.temp }}/out/*.ipa' }
+      - run: ios/Check/simulator.sh "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: pictures, path: '${{ runner.temp }}/out/*.png', if-no-files-found: ignore }

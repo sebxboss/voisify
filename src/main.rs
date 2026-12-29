@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! VOISIFY: one window drawn by VOISIFY itself, Spotify's Web API for everything you see, Spotify's Soloist for the sound.
 mod app; mod color; mod engine; mod fonts; mod images; mod login; mod find;
-mod lyrics; mod media; mod pages; mod panels; mod player; mod raster; #[cfg_attr(not(windows), allow(dead_code))] mod sound; mod side; mod spotify; mod store; mod ui;
+mod lyrics; mod media; mod pages; mod panels; mod phone; mod player; mod raster; #[cfg_attr(not(windows), allow(dead_code))] mod sound; mod side; mod spotify; mod store; mod ui;
 #[cfg_attr(windows, path = "os_windows.rs")]
 #[cfg_attr(not(windows), path = "os_stub.rs")]
 mod os;

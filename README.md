@@ -4,10 +4,11 @@ A music player for Windows 10 and 11 that stays out of your game's way. It plays
 native program written in Rust: no browser engine, no Spotify app, no browser tab.
 
 There is a native app for Android too, built on the same idea: **[docs/ANDROID.md](docs/ANDROID.md)**. The rest of this page is about the PC.
+An iPhone can be the remote control for VOISIFY on the PC: **[docs/IPHONE.md](docs/IPHONE.md)**.
 
 ## Install
 
-Run `VOISIFY_2.4.2_x64-setup.exe`. It installs for your user only, so it asks for no administrator rights, and replaces
+Run `VOISIFY_2.5.0_x64-setup.exe`. It installs for your user only, so it asks for no administrator rights, and replaces
 an older VOISIFY if one is there. It asks whether you want a shortcut on the desktop and whether VOISIFY should start together with
 Windows; without a window: `/S /DESKTOP=1 /AUTOSTART=1`. Windows shows "Windows protected your PC" because the file is not code-signed:
 choose **More info**, then **Run anyway**.
@@ -59,6 +60,7 @@ the lyrics open; *Settings, Sound, Lyrics* turns that off. And while Spotify ref
 - **Right click** on any song, album, playlist or artist: play, play next, shuffle, like, add to a playlist, pin, go to the album or artist, copy the link.
 - **Mini window** (`Ctrl M`): a small player that stays on top of other windows. Games in exclusive fullscreen cover it; borderless ones do not.
 - **Big screen** (`F11` or a click on the cover): only the music, for a second monitor.
+- **iPhone remote**: a small native iPhone app that controls the music on this PC over your own Wi-Fi. Off until you switch it on in *Settings, iPhone remote*.
 - **Settings**: eight themes or any color, or the color of the song; background, blur, tint; sizes and corners; rows of Home; movement;
   equal loudness, exclusive sound, sleep timer; Gaming Mode, tray, start with Windows.
 
@@ -95,7 +97,7 @@ If it still misbehaves, *Settings, Account, Copy report* says what the player di
 
 On Windows, with [Rust](https://rustup.rs) and the Visual Studio C++ build tools: `cargo build --release`.
 On Linux, with `mingw-w64`: `cargo build --release --target x86_64-pc-windows-gnu`.
-The installer: `makensis -DVERSION=2.4.2 -DEXE=<path to voisify.exe> -DOUT=setup.exe installer/voisify.nsi`.
+The installer: `makensis -DVERSION=2.5.0 -DEXE=<path to voisify.exe> -DOUT=setup.exe installer/voisify.nsi`.
 
 | Where | What |
 |---|---|

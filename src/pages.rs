@@ -659,7 +659,7 @@ impl App {
         Some((d, to))
     }
     /// How a list is sorted, or `None` for the way it is on Spotify.
-    fn sort_of(&self, key: &str) -> Option<(u8, bool)> { self.set.sorts.get(key).copied() }
+    pub fn sort_of(&self, key: &str) -> Option<(u8, bool)> { self.set.sorts.get(key).copied() }
     /// The line above the songs that sorts them. Sorting needs all songs of the list, so the rest is fetched as well.
     fn sorter(&mut self, ui: &Ui, m: Room, y: f32, key: &str, what: &What, page: &crate::spotify::Page, mine: bool) -> (f32, Option<Rc<Vec<u32>>>) {
         let now = self.sort_of(key);
@@ -692,6 +692,8 @@ impl App {
         }
         (y + 52., self.sorted.as_ref().map(|o| o.4.clone()))
     }
+    /// Liked Songs as a list of Spotify's, unless Spotify refused to play it as one.
+    pub fn liked_list(&self) -> Option<String> { self.me.as_ref().filter(|m| !m.id.is_empty() && !self.no_liked).map(|m| format!("spotify:user:{}:collection", m.id)) }
     fn liked_page(&mut self, ui: &mut Ui, m: Room, y: f32) -> f32 {
         let y = y + 26.;
         let page = self.need(&What::Liked, 60);
@@ -718,8 +720,8 @@ impl App {
         }
         let (y, order) = self.sorter(ui, m, y, "liked", &What::Liked, &page, false);
         // as a list of Spotify's it goes on past what is loaded here
-        let all = self.me.as_ref().filter(|m| !m.id.is_empty() && !self.no_liked).map(|m| format!("spotify:user:{}:collection", m.id));
-        let from = |n| match (&order, &all) { (Some(o), _) => Play::sorted(&page.items, o, n), (_, Some(u)) => Play::within(u, &page.items, n), _ => songs(&page.items, n) };
+        let all = self.liked_list();
+        let from = |n| Play::listed(all.as_deref(), &page.items, order.as_ref().map(|o| &o[..]), n);
         if play { self.play(from(0)); }
         self.songs(ui, m, y, &What::Liked, &page.items, order.as_ref().map(|o| &o[..]), false, true, false, from)
     }
@@ -797,7 +799,7 @@ impl App {
         if page.items.is_empty() { return if note.is_some() { self.hint(ui, m.x, y - 16., "Press Play: the songs show up here as soon as the list plays.") } else { self.hint(ui, m.x, y, if page.total == Some(u32::MAX) { "Spotify does not let other apps list the songs in this playlist. Play still works." } else { "Nothing in here yet." }) }; }
         let (y, order) = if whole { self.sorter(ui, m, y, &uri, &what, &page, mine) } else { (y, None) };
         // the servers know only the list's own order, so a sorted one is sent song by song
-        let from = |n| match &order { Some(s) => Play::sorted(&page.items, s, n), None => Play::within(&o.uri, &page.items, n) };
+        let from = |n| Play::listed(Some(&o.uri), &page.items, order.as_ref().map(|o| &o[..]), n);
         if play && order.is_some() { self.play(from(0)); }
         // an album's songs come without the album's name and cover
         self.songs(ui, m, y, &what, &page.items, order.as_ref().map(|o| &o[..]), kind == Kind::Album, false, mine && order.is_none(), from)
@@ -1039,7 +1041,7 @@ impl App {
 
     // ---------- settings ----------
     fn settings(&mut self, ui: &mut Ui, m: Room, y: f32) -> f32 {
-        const PARTS: [(&str, &str); 7] = [("Colors", "palette"), ("Layout", "sliders-horizontal"), ("Movement", "sparkles"), ("Sound", "volume-2"), ("Games and Windows", "gamepad-2"), ("Keys", "keyboard"), ("Account", "user")];
+        const PARTS: [(&str, &str); 8] = [("Colors", "palette"), ("Layout", "sliders-horizontal"), ("Movement", "sparkles"), ("Sound", "volume-2"), ("Games and Windows", "gamepad-2"), ("Keys", "keyboard"), ("Account", "user"), ("iPhone remote", "smartphone")];
         let whole = 940f32.min(m.w - m.l - 60.);
         let left = m.l + (m.w - m.l - whole) / 2.;
         let top = y + 22.;
@@ -1055,7 +1057,7 @@ impl App {
             text(ui, pos2(r.min.x + 44., r.center().y), Align2::LEFT_CENTER, name, 14., W::M, if on { self.pal.text } else { lerp(self.pal.muted, self.pal.text, t) }, 160.);
             if res.clicked() && !on { self.section = n; self.scroll = Scroll::default(); self.entered = Instant::now(); }
         }
-        text(ui, pos2(left + 10., nav + 7. * 44. + 22.), Align2::LEFT_CENTER, &format!("VOISIFY {}", env!("CARGO_PKG_VERSION")), 12.5, W::R, self.pal.muted, 200.);
+        text(ui, pos2(left + 10., nav + PARTS.len() as f32 * 44. + 22.), Align2::LEFT_CENTER, &format!("VOISIFY {}", env!("CARGO_PKG_VERSION")), 12.5, W::R, self.pal.muted, 200.);
         let (x, end) = (left + 236., left + whole - 20.);
         let w = end - x;
         let mut y = nav;
@@ -1185,6 +1187,38 @@ impl App {
                     });
                 }
             }
+            7 => {
+                panel!();
+                let on = !self.set.phone.is_empty();
+                line!("iPhone remote", "Your iPhone controls the music on this PC while both are in the same Wi-Fi. They talk to each other directly, without a server.", h, if self.switch(ui, "phone", pos2(end, y + h / 2.), on) { self.phone_switch(!on); });
+                if let Some(e) = self.phones.trouble.clone().filter(|_| on) { line!("It cannot start", &e, h, { let _ = h; }); }
+                else if on {
+                    let code = self.phone_code();
+                    ui.painter().hline(x..=end, y, Stroke::new(1., self.pal.line().gamma_multiply(0.7)));
+                    y += 24.;
+                    // black on white with an empty edge, on whole pixels: cameras read nothing else as well
+                    let ppp = ui.ctx().pixels_per_point();
+                    if let Some(q) = code {
+                        let n = q.size() + 8;
+                        let dot = (236. * ppp / n as f32).floor().max(2.) / ppp;
+                        let r = Rect::from_min_size(pos2((x * ppp).round() / ppp, (y * ppp).round() / ppp), Vec2::splat(dot * n as f32));
+                        ui.painter().rect_filled(r, self.round(14.), Color32::WHITE);
+                        let mut m = Mesh::default();
+                        for v in 0..q.size() { for u in 0..q.size() { if q.get_module(u, v) { m.add_colored_rect(Rect::from_min_size(r.min + vec2((u + 4) as f32 * dot, (v + 4) as f32 * dot), Vec2::splat(dot)), Color32::BLACK); } } }
+                        ui.painter().add(m);
+                    } else { ui.ctx().request_repaint_after(Duration::from_millis(100)); }
+                    let (tx, tw) = (x + 270., w - 270.);
+                    let mut ty = y + 2.;
+                    for (n, t) in ["Install VOISIFY on your iPhone.", "Open the iPhone’s Camera and point it at this code.", "Tap “Open in VOISIFY”. If the iPhone or Windows asks about the local network, allow it."].iter().enumerate() {
+                        self.step(ui, n + 1, tx, ty);
+                        ty += para(ui, pos2(tx + 26., ty), t, 14., W::R, self.pal.text, tw - 26., 1.45) + 14.;
+                    }
+                    let c = self.phones.count();
+                    ty += 4. + para(ui, pos2(tx, ty + 4.), match c { 0 => "Waiting for your iPhone…", 1 => "Your iPhone is connected.", _ => "Your iPhones are connected." }, 14., W::M, self.pal.lavender, tw, 1.45);
+                    para(ui, pos2(tx, ty + 8.), "The code works like a key. Switching this off and on again makes a new one, and every iPhone has to scan it anew.", 12.5, W::R, self.pal.muted, tw, 1.45);
+                    y += 236. + 24.;
+                }
+            }
             _ => {
                 panel!();
                 let name = self.me.as_ref().map_or("Connected".to_string(), |m| m.name.clone());
@@ -1197,7 +1231,7 @@ impl App {
                 panel!();
                 line!("Start over with the look", "Colors, layout and movement as they were in the beginning. Pins and sign-in stay.", h, { if self.button(ui, "reset", pos2(end - 118., y + h / 2. - 21.), "Reset look", None, true).1 {
                     let (d, s) = (crate::store::Settings::default(), self.set.clone());
-                    self.set = crate::store::Settings { client_id: s.client_id, signed_in: s.signed_in, pins: s.pins, volume: s.volume, normalize: s.normalize, exclusive: s.exclusive, auto_gaming: s.auto_gaming, close_to_tray: s.close_to_tray, autostart: s.autostart, size: s.size, ..d };
+                    self.set = crate::store::Settings { client_id: s.client_id, signed_in: s.signed_in, pins: s.pins, volume: s.volume, normalize: s.normalize, exclusive: s.exclusive, auto_gaming: s.auto_gaming, close_to_tray: s.close_to_tray, autostart: s.autostart, size: s.size, phone: s.phone, ..d };
                 } });
             }
         }
@@ -1210,7 +1244,7 @@ impl App {
             if (&self.set.normalize, self.set.exclusive) != (&before.normalize, before.exclusive) { self.claimed_again(); self.start_engine(); }
             if self.set.corners != before.corners { self.drop_faces(); }
         } else if self.hold.is_none() { self.wins.push(Win::Zoom); }
-        let foot = y.max(nav + 8. * 44.) + 24.;
+        let foot = y.max(nav + (PARTS.len() + 1) as f32 * 44.) + 24.;
         let made = text(ui, pos2(x, foot), Align2::LEFT_CENTER, "Made by SebX  ·", 13., W::R, self.pal.muted, 200.);
         if self.link(ui, "discord", pos2(made.max.x + 7., foot), "Discord", 13., W::R, self.pal.lavender, 200., true).1 { if let Err(e) = os::open(DISCORD) { self.say(e); } }
         foot + 14.

@@ -1,0 +1,9 @@
+// A made-up PC for looking at the app in the simulator, where VOISIFY itself does not run: node ios/Check/pc.mjs <port>. The secret is 32 times 9.
+import { createServer } from 'node:net'; import { randomBytes } from 'node:crypto'; import { readFileSync } from 'node:fs'; import { seal, mix, messages } from '../../tests/seal.mjs';
+const secret = Buffer.alloc(32, 9), cover = 'data:image/png;base64,' + readFileSync(new URL('../icon.png', import.meta.url)).toString('base64');
+const row = (n, name, by, kind = 'track') => ({ uri: `spotify:${kind}:t${n}`, name, by, ms: 200000, kind, total: null }), rows = [row(1, 'Glass', 'Pale Circuit'), row(2, 'Static Bloom', 'Vantablue'), row(3, 'Gravity Assist', 'Ivory Signal')];
+const now = { uri: 'spotify:track:t0', name: 'Midnight Drive', by: 'Neon Harrow, Static Orchard', album: 'Night', cover, ms: 214000, at: 61000, on: true, playing: true, waiting: false, shuffle: false, repeat: 1, volume: 62, most: 100, liked: true, quality: 'Lossless, 24 bit', device: '', trouble: '', colors: [0x07060B, 0x4C1D95, 0xA855F7, 0xC4B5FD] };
+createServer(s => { let buf = Buffer.alloc(0), key, to, n = 0, m = 0; s.on('error', () => {}); const say = v => s.write(seal(to, m++, JSON.stringify(v)));
+  s.on('data', d => { buf = Buffer.concat([buf, d]); if (!key) { if (buf.length < 24) return; const a = buf.subarray(8, 24), b = randomBytes(16); buf = buf.subarray(24); s.write(b); key = mix('to pc', secret, a, b); to = mix('to phone', secret, a, b); }
+    try { buf = messages(key, buf, () => n++, v => { console.log(JSON.stringify(v)); if (n === 1) { say({ now }); say({ next: rows }); } else if (v.do === 'toggle') { now.playing = !now.playing; say({ now }); } else if (v.do === 'open') say({ list: v.list, from: 0, rows, head: null, total: 3, more: false, busy: false }); else say({}); }); } catch { s.destroy(); } }); // a wrong code
+}).listen(+process.argv[2], '127.0.0.1');
