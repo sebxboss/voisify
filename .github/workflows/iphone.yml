@@ -3,7 +3,7 @@ name: iPhone
 on:
   workflow_dispatch:
     inputs:
-      mac: { description: Try the other one when GitHub has no Mac free, type: choice, options: [macos-26, macos-15] }
+      mac: { description: Try the other one when GitHub has no Mac free, type: choice, options: [macos-26, macos-26-intel, macos-15] }
   push:
     paths: ['ios/**', 'Cargo.toml']
 permissions:
